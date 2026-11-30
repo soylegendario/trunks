@@ -47,7 +47,7 @@
   - `resizeSplit(layout, splitId, ratio): Layout` — clamps to `[MIN_RATIO, 1 - MIN_RATIO]`; returns the same object if the split does not exist.
   - `ephemeralId(parentId: string, n: number): string` → `eph-<parentId>-<n>`.
 
-- [ ] **Step 1: Write failing tests** in `unit-tests/layout-logic.test.ts` (style of `unit-tests/center-tab.test.ts`, importing `../src/lib/layout-logic.ts`). Build split trees as literals typed `Layout`. Names/assertions:
+- [x] **Step 1: Write failing tests** in `unit-tests/layout-logic.test.ts` (style of `unit-tests/center-tab.test.ts`, importing `../src/lib/layout-logic.ts`). Build split trees as literals typed `Layout`. Names/assertions:
   - `createLayout puts every tab in one pane, active defaults to the last`; honours `activeId`; `focusedPaneId` is that pane.
   - `computeRects of a single pane returns the bounds and no dividers`.
   - `computeRects row split: a.w + DIVIDER + b.w === bounds.w, b.x === a.w + DIVIDER, one divider whose splitBounds equals bounds` (bounds `{0,0,1004,600}`, ratio 0.5); and a `col` split on heights.
@@ -55,10 +55,10 @@
   - `placeTabs: body rect starts barHeight below the pane; only the activeIndex tab is active; only the focused pane is focused`.
   - `resizeSplit clamps 0.01 to MIN_RATIO and 0.99 to 1 - MIN_RATIO`; unknown split id → `strictEqual` same object.
   - `ephemeralId is distinct per counter and prefixed eph-` (Review Focus: rapid creation).
-- [ ] **Step 2: Run** `node --test unit-tests/layout-logic.test.ts` → FAIL (module missing).
-- [ ] **Step 3: Implement** the interface above in `src/lib/layout-logic.ts`. Pure functions, no Svelte imports; treat layouts as immutable (return new objects).
-- [ ] **Step 4: Run** the same command → PASS.
-- [ ] **Step 5: Commit** `feat: add pure layout tree model for terminal splits`.
+- [x] **Step 2: Run** `node --test unit-tests/layout-logic.test.ts` → FAIL (module missing).
+- [x] **Step 3: Implement** the interface above in `src/lib/layout-logic.ts`. Pure functions, no Svelte imports; treat layouts as immutable (return new objects).
+- [x] **Step 4: Run** the same command → PASS.
+- [x] **Step 5: Commit** `feat: add pure layout tree model for terminal splits`.
 
 ---
 
@@ -77,15 +77,15 @@
   - `addEphemeral(layout, fromTabId: string, eph: PaneTabRef, dir: "row"|"col"): Layout` — splits the pane holding `fromTabId`; existing pane is `a`, new pane (containing `eph`) is `b`; new pane takes focus. Unknown `fromTabId` → unchanged.
   - `reconcileLayout(layout, valid: PaneTabRef[]): Layout` — drops refs whose id is not in `valid` (collapsing emptied panes), appends valid non-ephemeral refs not yet present to the focused pane. Never adds ephemerals (only `addEphemeral` does).
 
-- [ ] **Step 1: Write failing tests** (all in `unit-tests/layout-logic.test.ts`):
+- [x] **Step 1: Write failing tests** (all in `unit-tests/layout-logic.test.ts`):
   - closeTab: removes the ref and clamps `activeIndex`; last tab of a non-root pane collapses the split (root becomes the sibling pane, `focusedPaneId` = sibling); last tab of the only pane leaves one empty pane; three-pane nesting still valid after closing the middle pane's only tab; unknown id → same object.
   - dropTab: `center` moves tab and collapses an emptied source; `right`/`bottom` put the new pane in `b`, `left`/`top` in `a`, with the right `dir`; sole tab on its own pane (edge and centre) → `strictEqual` same object; edge drop on a multi-tab pane splits it leaving the rest in the original pane; unknown target → same object.
   - addEphemeral: parent's pane is `a`, ephemeral pane is `b`, focus on the new pane; called from an ephemeral id it splits that ephemeral's pane; unknown `fromTabId` → same object.
   - reconcileLayout: removes absent refs, including an ephemeral whose parent is missing from `valid`; appends new tabs to the focused pane; does not add missing ephemerals; refs from other worktrees are dropped when absent from `valid` (Review Focus); calling it twice returns the same object the second time; ids of all panes and splits stay unique after several operations.
-- [ ] **Step 2: Run** `node --test unit-tests/layout-logic.test.ts` → new tests FAIL.
-- [ ] **Step 3: Implement** the functions in `layout-logic.ts` with the signatures above. Share one internal "remove tab and collapse" helper between `closeTab`, `dropTab` and `reconcileLayout`.
-- [ ] **Step 4: Run** the same command → PASS.
-- [ ] **Step 5: Commit** `feat: add layout mutations (drop, close, ephemeral, reconcile)`.
+- [x] **Step 2: Run** `node --test unit-tests/layout-logic.test.ts` → new tests FAIL.
+- [x] **Step 3: Implement** the functions in `layout-logic.ts` with the signatures above. Share one internal "remove tab and collapse" helper between `closeTab`, `dropTab` and `reconcileLayout`.
+- [x] **Step 4: Run** the same command → PASS.
+- [x] **Step 5: Commit** `feat: add layout mutations (drop, close, ephemeral, reconcile)`.
 
 ---
 
@@ -101,12 +101,13 @@
   - `PaneTabBar` props: `{ items: PaneBarItem[]; activeIndex: number; focused: boolean; onSelect(index: number): void; onClose(item: PaneBarItem): void; onNewTerminal(): void; onStartShell(id: string): void; onRestart(id: string): void }`, where `PaneBarItem = {kind:"terminal"; tab: TerminalTab} | {kind:"file"; file: FileTab} | {kind:"ephemeral"; id: string; title: string}` (exported from the component's module script). It reproduces today's tab markup exactly (status dot, badges, ▶ Start, ↻, stale ⚠️, ×, file icons) plus the `+` button.
   - `TerminalView` props become `{ session; isActive: boolean; focused: boolean; rect: Rect | null }`: absolutely positioned at `rect` (px); hidden when `rect` is null or `!isActive`; calls `session.scheduleFit()` when the rect size changes; focuses xterm only when `isActive && focused`.
 
-- [ ] **Step 1: Extract `PaneTabBar`** from the markup at `+page.svelte` ~L577–667 and move the `.tab*`, `.new-tab-btn` styles with it. In the page, render exactly one bar for the single root pane. Run `npm run check` → PASS; app looks identical.
-- [ ] **Step 2: Layout state in the page.** `layouts = $state<Record<string, Layout>>({})` keyed by `projectStore.selectedWorktreePath ?? ""`; `layout` derived from it (created with `createLayout` on first use). An `$effect` (after `isLoaded`) runs `reconcileLayout(layout, validRefs)` where `validRefs` = visible terminal tabs + visible file tabs, assigning only when the returned object differs.
-- [ ] **Step 3: Replace active-tab mutation sites** (`createTab`, `closeTab`, `selectTab`, `openFileTab`, `openCommitTab`, `closeFileTab`, and the effect at ~L134) with layout calls (`activateTab`, and `closeTab` imported as `closeLayoutTab` because the page already defines `closeTab`). `activeTabId`/`activeFileId` stay as variables updated by an `$effect` from `activeRef(layout)` (terminal → `activeTabId`; file → `activeFileId`, else `""`), so `persistLayoutState`, the sidebar's `activeTerminalId` and snapshot code keep working. After restore, call `activateTab` with the persisted `active_tab_id`. New file/diff/commit tabs go into the focused pane.
-- [ ] **Step 4: Flat rendering.** Replace the `ResizeObserver` on `centerElement` with one on the `.center-content` container storing `centerBounds`; compute `computeRects` + `placeTabs(layout, panes, 38)` (38 = existing header height). Render in `.center-content`: one `PaneTabBar` per pane (absolute at its pane rect), `TerminalView` for every session in `tabs` with its `Placement` (null for tabs outside the layout), and file/diff/commit viewers for each pane's active read-only tab (keyed by id, absolute at the body rect). Remove `.file-overlay` and the old header bar; keep the empty state for an empty single pane.
+- [x] **Step 1: Extract `PaneTabBar`** from the markup at `+page.svelte` ~L577–667 and move the `.tab*`, `.new-tab-btn` styles with it. In the page, render exactly one bar for the single root pane. Run `npm run check` → PASS; app looks identical.
+- [x] **Step 2: Layout state in the page.** `layouts = $state<Record<string, Layout>>({})` keyed by `projectStore.selectedWorktreePath ?? ""`; `layout` derived from it (created with `createLayout` on first use). An `$effect` (after `isLoaded`) runs `reconcileLayout(layout, validRefs)` where `validRefs` = visible terminal tabs + visible file tabs, assigning only when the returned object differs.
+- [x] **Step 3: Replace active-tab mutation sites** (`createTab`, `closeTab`, `selectTab`, `openFileTab`, `openCommitTab`, `closeFileTab`, and the effect at ~L134) with layout calls (`activateTab`, and `closeTab` imported as `closeLayoutTab` because the page already defines `closeTab`). `activeTabId`/`activeFileId` stay as variables updated by an `$effect` from `activeRef(layout)` (terminal → `activeTabId`; file → `activeFileId`, else `""`), so `persistLayoutState`, the sidebar's `activeTerminalId` and snapshot code keep working. After restore, call `activateTab` with the persisted `active_tab_id`. New file/diff/commit tabs go into the focused pane.
+- [x] **Step 4: Flat rendering.** Replace the `ResizeObserver` on `centerElement` with one on the `.center-content` container storing `centerBounds`; compute `computeRects` + `placeTabs(layout, panes, 38)` (38 = existing header height). Render in `.center-content`: one `PaneTabBar` per pane (absolute at its pane rect), `TerminalView` for every session in `tabs` with its `Placement` (null for tabs outside the layout), and file/diff/commit viewers for each pane's active read-only tab (keyed by id, absolute at the body rect). Remove `.file-overlay` and the old header bar; keep the empty state for an empty single pane.
 - [ ] **Step 5: Verify.** `npm run check && npm run build` and `npm run test:unit` PASS. Manual (`npm run tauri dev`): behaviour identical to before — open/close/switch terminals, `+`, restored tabs with ▶ Start, file and commit tabs from the inspector, sidebar highlight, switching worktrees and back, resizing side panels and the window refits the terminal.
-- [ ] **Step 6: Commit** `refactor: render central area from a pane layout`.
+  - Note: automated checks passed; manual pass pending, see `2026-11-28-terminal-splits-manual-pass.md`.
+- [x] **Step 6: Commit** `refactor: render central area from a pane layout`.
 
 ---
 
@@ -122,13 +123,14 @@
   - `PaneTabBar` gains `onSplit(dir: "row" | "col"): void`; the two buttons show only when the pane's active item is a running terminal or an ephemeral, and are disabled for stopped/restored terminals.
   - Page state: `ephemerals = $state<Map<string, {parentId: string; session: TerminalSession}>>`, a per-parent counter, `splitActive(dir)`, `closeEphemeral(id)`.
 
-- [ ] **Step 1: `TerminalSession` option** as specified; ephemerals use a synthetic `TerminalTab` `{id: ephemeralId(parentId, n), title: "shell", cwd: <parent's cwd>, status: "running"}`.
-- [ ] **Step 2: `splitActive(dir)`** — resolves the active item (a terminal, or an ephemeral → use its `parentId` for cwd and counter), creates the session, registers it, then `layout = addEphemeral(layout, activeItemId, ref, dir)`; the new pane is focused so `TerminalView` gives it keyboard focus.
-- [ ] **Step 3: Render ephemerals** in the same flat list as terminals; the `PaneBarItem` `ephemeral` shows title `shell` and a × that calls `closeEphemeral`.
-- [ ] **Step 4: Lifecycle.** The session's status callback `"stopped"` → `closeEphemeral(id)` (pane closes on `exit`); `closeEphemeral` = `closeTab(layout, id)` + `session.destroy()` + map delete, no snapshot calls. Closing a parent terminal, and the reconcile effect (orphan sweep: ephemerals whose parent is not a valid tab), also destroy ephemerals. If the parent's PTY exits, its ephemerals keep running.
+- [x] **Step 1: `TerminalSession` option** as specified; ephemerals use a synthetic `TerminalTab` `{id: ephemeralId(parentId, n), title: "shell", cwd: <parent's cwd>, status: "running"}`.
+- [x] **Step 2: `splitActive(dir)`** — resolves the active item (a terminal, or an ephemeral → use its `parentId` for cwd and counter), creates the session, registers it, then `layout = addEphemeral(layout, activeItemId, ref, dir)`; the new pane is focused so `TerminalView` gives it keyboard focus.
+- [x] **Step 3: Render ephemerals** in the same flat list as terminals; the `PaneBarItem` `ephemeral` shows title `shell` and a × that calls `closeEphemeral`.
+- [x] **Step 4: Lifecycle.** The session's status callback `"stopped"` → `closeEphemeral(id)` (pane closes on `exit`); `closeEphemeral` = `closeTab(layout, id)` + `session.destroy()` + map delete, no snapshot calls. Closing a parent terminal, and the reconcile effect (orphan sweep: ephemerals whose parent is not a valid tab), also destroy ephemerals. If the parent's PTY exits, its ephemerals keep running.
 - [ ] **Step 5: Verify.** `npm run check && npm run build`. Manual: split right and below from a running terminal; new shell starts in the same cwd and takes focus; it is absent from the sidebar and from the tab list after restart; `exit` closes the pane; × kills it; closing the parent kills its ephemerals; split buttons disabled on a stopped terminal and hidden on a file tab; ten rapid clicks produce ten distinct panes.
-- [ ] **Step 6: Quit path.** Inspect `src-tauri/src/lib.rs`/`pty.rs` for how PTYs die when the app quits. If `eph-*` PTYs would survive, add a kill-all-PTYs hook on exit (the only allowed Rust change) with a `cargo test` covering it; otherwise note in the commit that none was needed. Run `cargo test --manifest-path src-tauri/Cargo.toml`.
-- [ ] **Step 7: Commit** `feat: split buttons open ephemeral shells inside a tab`.
+  - Note: automated checks passed; manual pass pending, see `2026-11-28-terminal-splits-manual-pass.md`.
+- [x] **Step 6: Quit path.** Inspect `src-tauri/src/lib.rs`/`pty.rs` for how PTYs die when the app quits. If `eph-*` PTYs would survive, add a kill-all-PTYs hook on exit (the only allowed Rust change) with a `cargo test` covering it; otherwise note in the commit that none was needed. Run `cargo test --manifest-path src-tauri/Cargo.toml`.
+- [x] **Step 7: Commit** `feat: split buttons open ephemeral shells inside a tab`.
 
 ---
 
@@ -142,11 +144,12 @@
 - Consumes: `DividerRect`, `resizeSplit`.
 - Produces: `ratioFromPointer(divider: DividerRect, point: {x: number; y: number}): number` — inverse of `computeRects` (uses `splitBounds`, `DIVIDER`, and the axis of `dir`); `SplitDividers` props `{ dividers: DividerRect[]; onResize(splitId: string, ratio: number): void }`.
 
-- [ ] **Step 1: Write failing tests:** `ratioFromPointer at the divider centre returns the split ratio` (round-trip: for ratio 0.3 and 0.5, take the divider centre from `computeRects`, expect `|result - ratio| < 0.01`, for `row` and `col`); pointer beyond the bounds returns a value that `resizeSplit` clamps.
-- [ ] **Step 2: Run** `node --test unit-tests/layout-logic.test.ts` → FAIL. **Step 3: Implement** `ratioFromPointer`. **Step 4: Run** → PASS.
-- [ ] **Step 5: `SplitDividers.svelte`** — one absolutely positioned element per divider (above terminals), cursor `col-resize` for `row` and `row-resize` for `col`, resize via window `pointermove`/`pointerup` listeners and the existing `body.resizing` class (same pattern as `startResize` in the page); the page wires `onResize` to `resizeSplit`.
+- [x] **Step 1: Write failing tests:** `ratioFromPointer at the divider centre returns the split ratio` (round-trip: for ratio 0.3 and 0.5, take the divider centre from `computeRects`, expect `|result - ratio| < 0.01`, for `row` and `col`); pointer beyond the bounds returns a value that `resizeSplit` clamps.
+- [x] **Step 2: Run** `node --test unit-tests/layout-logic.test.ts` → FAIL. **Step 3: Implement** `ratioFromPointer`. **Step 4: Run** → PASS.
+- [x] **Step 5: `SplitDividers.svelte`** — one absolutely positioned element per divider (above terminals), cursor `col-resize` for `row` and `row-resize` for `col`, resize via window `pointermove`/`pointerup` listeners and the existing `body.resizing` class (same pattern as `startResize` in the page); the page wires `onResize` to `resizeSplit`.
 - [ ] **Step 6: Verify** `npm run check && npm run build`, `npm run test:unit`. Manual: drag dividers in nested splits; terminals refit once settled (debounced); scrollback intact; shrinking the window never breaks panes.
-- [ ] **Step 7: Commit** `feat: resizable dividers between panes`.
+  - Note: automated checks passed; manual pass pending, see `2026-11-28-terminal-splits-manual-pass.md`.
+- [x] **Step 7: Commit** `feat: resizable dividers between panes`.
 
 ---
 
@@ -159,11 +162,12 @@
 - Consumes: `dropTab`, `computeRects`.
 - Produces: `hitTestDropZone(rect: Rect, p: {x: number; y: number}): DropZone` — a point within 25% of a side of the rect (strictly `< 0.25` of the dimension) is that edge; the nearest edge wins in corners; otherwise `"center"`. `PaneTabBar` gains `onTabPointerDown(item: PaneBarItem, e: PointerEvent): void` (not fired from buttons; ephemeral tabs are not draggable).
 
-- [ ] **Step 1: Write failing tests** for `hitTestDropZone` on `{0,0,1000,600}`: `(500,300)` → `center`; `(10,300)` → `left`; `(990,300)` → `right`; `(500,10)` → `top`; `(500,590)` → `bottom`; `(5,5)` → `left` (nearest edge by normalised distance); `(250,300)` → `center` (boundary is exclusive).
-- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
-- [ ] **Step 5: Drag controller in the page** (pointer events only): drag starts after a 5 px move from `onTabPointerDown` (a plain click still selects); while dragging show a floating label and a highlight over the hovered pane (full pane rect for the zone, using `hitTestDropZone` against the pane rect relative to `.center-content`); `Escape` or releasing outside the centre cancels; release calls `dropTab(layout, ref, paneId, zone)`.
+- [x] **Step 1: Write failing tests** for `hitTestDropZone` on `{0,0,1000,600}`: `(500,300)` → `center`; `(10,300)` → `left`; `(990,300)` → `right`; `(500,10)` → `top`; `(500,590)` → `bottom`; `(5,5)` → `left` (nearest edge by normalised distance); `(250,300)` → `center` (boundary is exclusive).
+- [x] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
+- [x] **Step 5: Drag controller in the page** (pointer events only): drag starts after a 5 px move from `onTabPointerDown` (a plain click still selects); while dragging show a floating label and a highlight over the hovered pane (full pane rect for the zone, using `hitTestDropZone` against the pane rect relative to `.center-content`); `Escape` or releasing outside the centre cancels; release calls `dropTab(layout, ref, paneId, zone)`.
 - [ ] **Step 6: Verify** `npm run check && npm run build`, `npm run test:unit`. Manual: run `seq 1 500` in a terminal, drag it to each edge and the centre of another pane, then back — scrollback and the running process survive (no remount); a read-only tab can be dragged too; dragging the only tab of the only pane does nothing; sidebar click on a terminal in a non-focused pane focuses that pane; opening a file puts it in the focused pane.
-- [ ] **Step 7: Commit** `feat: drag tabs to split the central area`.
+  - Note: automated checks passed; manual pass pending, see `2026-11-28-terminal-splits-manual-pass.md`.
+- [x] **Step 7: Commit** `feat: drag tabs to split the central area`.
 
 ---
 
@@ -172,10 +176,11 @@
 **Files:**
 - Modify: `README.md` (Changelog `### 2026-11-28` entry: terminal splits via drag and buttons, per-worktree layouts, ephemeral shells), `AGENTS.md` (status bullet; mention layout is not persisted), this plan (tick the boxes)
 
-- [ ] **Step 1:** Update README Changelog and `AGENTS.md` status as above.
-- [ ] **Step 2:** Run `npm run check && npm run build`, `npm run test:unit`, `cargo test --manifest-path src-tauri/Cargo.toml` → all PASS.
+- [x] **Step 1:** Update README Changelog and `AGENTS.md` status as above.
+- [x] **Step 2:** Run `npm run check && npm run build`, `npm run test:unit`, `cargo test --manifest-path src-tauri/Cargo.toml` → all PASS.
 - [ ] **Step 3:** Full manual pass (`npm run tauri dev`): the Review Focus list end to end, plus switching worktrees with different layouts, and quitting with ephemerals open leaves no stray shell processes (`ps`).
-- [ ] **Step 4: Commit** `docs: changelog and status for terminal splits`.
+  - Note: automated checks passed; manual pass pending, see `2026-11-28-terminal-splits-manual-pass.md`.
+- [x] **Step 4: Commit** `docs: changelog and status for terminal splits`.
 
 ---
 
