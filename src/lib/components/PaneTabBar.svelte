@@ -1,0 +1,324 @@
+<script lang="ts" module>
+  import type { TerminalTab } from "$lib/terminal";
+  import type { FileTab } from "$lib/center-tab-logic";
+
+  export type PaneBarItem =
+    | { kind: "terminal"; tab: TerminalTab }
+    | { kind: "file"; file: FileTab }
+    | { kind: "ephemeral"; id: string; title: string };
+
+  export function paneBarItemId(item: PaneBarItem): string {
+    if (item.kind === "terminal") return item.tab.id;
+    if (item.kind === "file") return item.file.id;
+    return item.id;
+  }
+</script>
+
+<script lang="ts">
+  interface Props {
+    items: PaneBarItem[];
+    activeIndex: number;
+    focused: boolean;
+    onSelect(index: number): void;
+    onClose(item: PaneBarItem): void;
+    onNewTerminal(): void;
+    onStartShell(id: string): void;
+    onRestart(id: string): void;
+  }
+
+  let { items, activeIndex, focused, onSelect, onClose, onNewTerminal, onStartShell, onRestart }: Props =
+    $props();
+</script>
+
+<div class="pane-bar">
+  <div class="tabs-bar" class:focused>
+    {#each items as item, i (paneBarItemId(item))}
+      {#if item.kind === "terminal"}
+        {@const tab = item.tab}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div
+          class="tab"
+          class:active={i === activeIndex}
+          class:is-restored={tab.isRestored}
+          class:is-stale={tab.isStale}
+          onclick={() => onSelect(i)}
+        >
+          <span
+            class="tab-status-dot"
+            class:running={tab.status === "running"}
+            class:stopped={tab.status === "stopped"}
+            class:restored={tab.isRestored}
+          ></span>
+          <span class="tab-title" title={`${tab.projectName || ""} › ${tab.title} (${tab.cwd})`}>
+            {tab.title}
+          </span>
+
+          {#if tab.isRestored && tab.status === "stopped"}
+            <span class="tab-badge restored" title="Restored workspace identity (No ghost process)">
+              restored
+            </span>
+            <button
+              class="tab-start-btn"
+              onclick={(e) => {
+                e.stopPropagation();
+                onStartShell(tab.id);
+              }}
+              title="Spawn fresh shell in remembered path"
+            >
+              ▶ Start
+            </button>
+          {:else}
+            <span
+              class="tab-badge"
+              class:running={tab.status === "running"}
+              class:stopped={tab.status === "stopped"}
+            >
+              {tab.status}
+            </span>
+            {#if tab.status === "stopped"}
+              <button
+                class="tab-restart-btn"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  onRestart(tab.id);
+                }}
+                title="Restart shell in remembered directory"
+              >
+                ↻
+              </button>
+            {/if}
+          {/if}
+
+          {#if tab.isStale}
+            <span class="tab-stale-badge" title={tab.staleReason || "Directory not found"}>⚠️</span>
+          {/if}
+
+          <button
+            class="tab-close-btn"
+            onclick={(e) => {
+              e.stopPropagation();
+              onClose(item);
+            }}
+            title="Close terminal"
+          >
+            ×
+          </button>
+        </div>
+      {:else if item.kind === "file"}
+        {@const f = item.file}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="tab" class:active={i === activeIndex} onclick={() => onSelect(i)}>
+          <span class="file-ico">{f.mode === "commit" ? "●" : f.mode === "diff" ? "±" : "▤"}</span>
+          <span class="tab-title" title={f.path}>{f.mode === "commit" ? f.title : f.path.split("/").pop()}</span>
+          <button
+            class="tab-close-btn"
+            onclick={(e) => {
+              e.stopPropagation();
+              onClose(item);
+            }}
+            title="Close">×</button
+          >
+        </div>
+      {:else}
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <!-- svelte-ignore a11y_no_static_element_interactions -->
+        <div class="tab" class:active={i === activeIndex} onclick={() => onSelect(i)}>
+          <span class="tab-title">{item.title}</span>
+          <button
+            class="tab-close-btn"
+            onclick={(e) => {
+              e.stopPropagation();
+              onClose(item);
+            }}
+            title="Close">×</button
+          >
+        </div>
+      {/if}
+    {/each}
+    <button class="new-tab-btn" onclick={onNewTerminal} title="Open a new terminal in the selected worktree">
+      +
+    </button>
+  </div>
+</div>
+
+<style>
+  .pane-bar {
+    height: 38px;
+    background-color: #11111b;
+    border-bottom: 1px solid #313244;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0;
+  }
+
+  .tabs-bar {
+    display: flex;
+    align-items: center;
+    height: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex: 1;
+  }
+
+  .tabs-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    height: 100%;
+    background-color: #181825;
+    border-right: 1px solid #313244;
+    color: #a6adc8;
+    font-size: 12px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+    border-top: 2px solid transparent;
+  }
+
+  .tab:hover {
+    background-color: #1e1e2e;
+    color: #cdd6f4;
+  }
+
+  .tab.active {
+    background-color: #11111b;
+    color: var(--accent-primary, #9448f8);
+    border-top: 2px solid var(--accent-primary, #9448f8);
+    font-weight: 500;
+  }
+
+  /* Only reachable with more than one pane: the active tab of an unfocused pane is muted. */
+  .tabs-bar:not(.focused) .tab.active {
+    color: #cdd6f4;
+    border-top-color: #585b70;
+  }
+
+  .tab.is-restored {
+    border-left: 2px dashed #f9e2af;
+  }
+
+  .tab.is-stale {
+    border-top: 2px solid #f9e2af;
+  }
+
+  .tab-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background-color: #6c7086;
+  }
+
+  .tab-status-dot.running {
+    background-color: #a6e3a1;
+    box-shadow: 0 0 6px #a6e3a1;
+  }
+
+  .tab-status-dot.stopped {
+    background-color: #f38ba8;
+  }
+
+  .tab-status-dot.restored {
+    background-color: #f9e2af;
+  }
+
+  .tab-badge {
+    font-size: 9px;
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: #313244;
+    color: #a6adc8;
+    text-transform: uppercase;
+  }
+
+  .tab-badge.running {
+    background: rgba(166, 227, 161, 0.15);
+    color: #a6e3a1;
+  }
+
+  .tab-badge.stopped {
+    background: rgba(243, 139, 168, 0.15);
+    color: #f38ba8;
+  }
+
+  .tab-badge.restored {
+    background: rgba(249, 226, 175, 0.2);
+    color: #f9e2af;
+    border: 1px solid #f9e2af;
+  }
+
+  .tab-start-btn,
+  .tab-restart-btn {
+    background: var(--accent-primary, #9448f8);
+    color: #ffffff;
+    border: none;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-size: 10px;
+    font-weight: bold;
+    cursor: pointer;
+  }
+
+  .tab-restart-btn {
+    background: #45475a;
+    color: #cdd6f4;
+  }
+
+  .tab-start-btn:hover {
+    background: var(--accent-hover, #aa6dfb);
+  }
+
+  .tab-restart-btn:hover {
+    background: #585b70;
+  }
+
+  .tab-stale-badge {
+    font-size: 10px;
+  }
+
+  .tab-close-btn {
+    background: transparent;
+    border: none;
+    color: #6c7086;
+    font-size: 14px;
+    cursor: pointer;
+    padding: 0 2px;
+    border-radius: 3px;
+    line-height: 1;
+  }
+
+  .tab-close-btn:hover {
+    background: rgba(243, 139, 168, 0.2);
+    color: #f38ba8;
+  }
+
+  .new-tab-btn {
+    background: transparent;
+    border: none;
+    color: #a6adc8;
+    font-size: 16px;
+    padding: 0 10px;
+    height: 100%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .new-tab-btn:hover {
+    background-color: #181825;
+    color: var(--accent-primary, #9448f8);
+  }
+
+  .file-ico {
+    font-size: 11px;
+    color: var(--accent-primary, #9448f8);
+  }
+</style>

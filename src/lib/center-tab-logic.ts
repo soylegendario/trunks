@@ -15,3 +15,14 @@ export function commitTabId(worktreePath: string, oid: string): string {
 export function commitTabTitle(shortHash: string, subject: string): string {
   return `${shortHash} ${subject}`.trim();
 }
+
+/** A read-only central tab (file, diff or commit). Not persisted across restarts. */
+export type FileTab = {
+  id: string;
+  worktreePath: string;
+  path: string;
+  mode: "file" | "diff" | "commit";
+  cached: boolean;
+  oid?: string;
+  title?: string;
+};
