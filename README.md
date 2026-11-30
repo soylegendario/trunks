@@ -186,7 +186,7 @@ Trunks has no versioned releases yet, so entries are grouped by date (newest fir
 ### 2026-11-30
 
 - **Terminal splits.** Drag a tab to the edge of the central area to split it into panes, or to the centre of a pane to join it; each pane has its own tab bar and the dividers between panes are resizable. Split buttons on a running terminal open an extra shell in the same tab (same working directory, not listed in the sidebar, no snapshots; it closes on `exit` or with its x button, and with its parent terminal). Layouts are kept per worktree but are not restored after restarting Trunks. Two behaviour changes: tabs now appear in the order they were opened (terminals and file tabs interleaved), and closing the active terminal selects its neighbour in the same pane.
-- 
+ 
 ### 2026-11-28
 
 - **Folder picker and `.worktrees/` default.** Add Project and Create Worktree have a folder-icon button (tooltip "Browse folders") that opens the native folder picker. New worktrees are proposed at `<project>/.worktrees/<branch>`, and Trunks adds `.worktrees/` to the repository's local `.git/info/exclude` so it does not show up in `git status`.
