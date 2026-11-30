@@ -11,9 +11,11 @@
     focused: boolean;
     /** Body rectangle of its pane in px, or null when the tab is outside the current layout. */
     rect: Rect | null;
+    /** Keyboard focus entered this terminal (click or programmatic; xterm's textarea bubbles focusin). */
+    onFocusIn?: () => void;
   }
 
-  let { session, isActive, focused, rect }: Props = $props();
+  let { session, isActive, focused, rect, onFocusIn }: Props = $props();
   let container: HTMLDivElement | null = $state(null);
 
   let shown = $derived(isActive && rect !== null);
@@ -51,6 +53,7 @@
   style:top={rect ? `${rect.y}px` : null}
   style:width={rect ? `${rect.w}px` : null}
   style:height={rect ? `${rect.h}px` : null}
+  onfocusin={onFocusIn}
 >
   <div class="terminal-container" bind:this={container}></div>
 </div>

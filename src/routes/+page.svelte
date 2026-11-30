@@ -35,6 +35,7 @@
     createLayout,
     ephemeralId,
     findPane,
+    focusPane,
     panesOf,
     placeTabs,
     reconcileLayout,
@@ -521,6 +522,16 @@
     void eph.session.destroy();
   }
 
+  /**
+   * Makes the pane holding `tabId` the focused pane when its body (terminal or viewer) gets focus or
+   * a click. Reads the layout at event time; focusPane returns the same object when that pane is
+   * already focused, so commitLayout writes nothing and no effect re-runs.
+   */
+  function focusPaneOf(tabId: string) {
+    const pane = findPane(layout, tabId);
+    if (pane) commitLayout(focusPane(layout, pane.id));
+  }
+
   /** Activates a terminal or ephemeral shell and gives it keyboard focus (also when already active). */
   function selectTab(id: string) {
     activate(id);
@@ -792,6 +803,7 @@
               isActive={placement?.active ?? false}
               focused={placement?.focused ?? false}
               rect={placement?.rect ?? null}
+              onFocusIn={() => focusPaneOf(tab.id)}
             />
           {/if}
         {/each}
@@ -802,11 +814,14 @@
             isActive={placement?.active ?? false}
             focused={placement?.focused ?? false}
             rect={placement?.rect ?? null}
+            onFocusIn={() => focusPaneOf(id)}
           />
         {/each}
         {#each viewers as { file, rect } (file.id)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="viewer-slot"
+            onpointerdown={() => focusPaneOf(file.id)}
             style:left="{rect.x}px"
             style:top="{rect.y}px"
             style:width="{rect.w}px"
