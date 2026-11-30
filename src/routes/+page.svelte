@@ -24,6 +24,7 @@
   import InspectorPanel from "$lib/components/InspectorPanel.svelte";
   import FileViewer from "$lib/components/FileViewer.svelte";
   import CommitDiffViewer from "$lib/components/CommitDiffViewer.svelte";
+  import SplitDividers from "$lib/components/SplitDividers.svelte";
   import PaneTabBar, { paneBarItemId, type PaneBarItem } from "$lib/components/PaneTabBar.svelte";
   import { commitTabId, commitTabTitle, fileTabId, type FileTab } from "$lib/center-tab-logic";
   import {
@@ -38,6 +39,7 @@
     focusPane,
     panesOf,
     placeTabs,
+    resizeSplit,
     reconcileLayout,
     type Layout,
     type PaneTabRef,
@@ -228,7 +230,8 @@
     viewer: { file: FileTab; rect: Rect } | null;
   };
 
-  let paneRects = $derived(computeRects(layout, centerBounds).panes);
+  let computed = $derived(computeRects(layout, centerBounds));
+  let paneRects = $derived(computed.panes);
   let placements = $derived(placeTabs(layout, paneRects, BAR_HEIGHT));
 
   function barItemFor(ref: PaneTabRef): PaneBarItem | null {
@@ -834,6 +837,10 @@
             {/if}
           </div>
         {/each}
+        <SplitDividers
+          dividers={computed.dividers}
+          onResize={(splitId, ratio) => commitLayout(resizeSplit(layout, splitId, ratio))}
+        />
       </div>
     </main>
 

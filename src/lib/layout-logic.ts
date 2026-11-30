@@ -158,6 +158,20 @@ export function resizeSplit(layout: Layout, splitId: string, ratio: number): Lay
   return changed ? { ...layout, root } : layout;
 }
 
+/**
+ * Inverse of computeRects for one split: the ratio that puts the divider's centre under `point`
+ * (same coordinate space as `splitBounds`). Unclamped (resizeSplit clamps) but always finite.
+ */
+export function ratioFromPointer(divider: DividerRect, point: { x: number; y: number }): number {
+  const { splitBounds, dir } = divider;
+  const horizontal = dir === "row";
+  const available = (horizontal ? splitBounds.w : splitBounds.h) - DIVIDER;
+  if (!(available > 0)) return 0.5;
+  const offset = (horizontal ? point.x - splitBounds.x : point.y - splitBounds.y) - DIVIDER / 2;
+  const ratio = offset / available;
+  return Number.isFinite(ratio) ? ratio : 0.5;
+}
+
 export function ephemeralId(parentId: string, n: number): string {
   return `eph-${parentId}-${n}`;
 }

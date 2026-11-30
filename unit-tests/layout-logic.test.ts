@@ -14,6 +14,7 @@ import {
   ephemeralId,
   placeTabs,
   resizeSplit,
+  ratioFromPointer,
   type PaneTabRef,
   type Layout,
   type Pane,
@@ -367,4 +368,41 @@ test("dropTab center of the last tab onto its own pane activates it and focuses 
   assert.equal(r.focusedPaneId, "p1");
   assert.equal(((r.root as Split).a as Pane).activeIndex, 1);
   assert.deepEqual(((r.root as Split).a as Pane).tabs.map((x) => x.id), ["a", "b"]);
+});
+
+const centre = (r: { x: number; y: number; w: number; h: number }) => ({
+  x: r.x + r.w / 2,
+  y: r.y + r.h / 2,
+});
+
+for (const dir of ["row", "col"] as const) {
+  for (const ratio of [0.3, 0.5]) {
+    test(`ratioFromPointer at the divider centre returns the split ratio (${dir}, ${ratio})`, () => {
+      const root: Split = { ...sp("s1", dir, pane("p1", ["a"]), pane("p2", ["b"])), ratio };
+      const layout: Layout = { root, focusedPaneId: "p1", seq: 2 };
+      const { dividers } = computeRects(layout, { x: 10, y: 20, w: 803, h: 601 });
+      const result = ratioFromPointer(dividers[0], centre(dividers[0].rect));
+      assert.ok(Math.abs(result - ratio) < 0.01, `${result} vs ${ratio}`);
+    });
+  }
+}
+
+test("ratioFromPointer beyond the bounds yields a value resizeSplit clamps", () => {
+  const root = sp("s1", "row", pane("p1", ["a"]), pane("p2", ["b"]));
+  const layout: Layout = { root, focusedPaneId: "p1", seq: 2 };
+  const [divider] = computeRects(layout, { x: 0, y: 0, w: 400, h: 300 }).dividers;
+  const far = resizeSplit(layout, "s1", ratioFromPointer(divider, { x: 5000, y: 0 }));
+  const near = resizeSplit(layout, "s1", ratioFromPointer(divider, { x: -5000, y: 0 }));
+  assert.equal((far.root as Split).ratio, 1 - MIN_RATIO);
+  assert.equal((near.root as Split).ratio, MIN_RATIO);
+});
+
+test("ratioFromPointer stays finite for zero-size split bounds", () => {
+  const root = sp("s1", "col", pane("p1", ["a"]), pane("p2", ["b"]));
+  const layout: Layout = { root, focusedPaneId: "p1", seq: 2 };
+  const [divider] = computeRects(layout, { x: 0, y: 0, w: 0, h: 0 }).dividers;
+  const r = ratioFromPointer(divider, { x: 3, y: 9 });
+  assert.ok(Number.isFinite(r));
+  const ratio = (resizeSplit(layout, "s1", r).root as Split).ratio;
+  assert.ok(ratio >= MIN_RATIO && ratio <= 1 - MIN_RATIO);
 });
