@@ -179,6 +179,7 @@ export class TerminalSession {
   }
 
   public async mount(container: HTMLElement) {
+    if (this.isDisposed) return;
     this.terminal.open(container);
     // Canvas renderer draws box-drawing/block glyphs itself (customGlyphs) so k9s lines join,
     // without the WebGL glyph-atlas corruption seen on resize with Claude Code.
@@ -212,12 +213,19 @@ export class TerminalSession {
       }
     });
 
+    // destroy() may have run while the listeners were registering: it could not unlisten them.
+    if (this.isDisposed) {
+      this.disposeListeners();
+      return;
+    }
+
     // Spawn the shell process if running
     if (this.tab.status === "running") {
       await this.startPty();
     } else if (this.tab.isRestored) {
       this.restorePromise = this.restoreSnapshot();
       await this.restorePromise;
+      if (this.isDisposed) return;
       this.terminal.writeln("\x1b[36m[Workspace restored] This terminal tab was restored from a previous session.\x1b[0m");
       if (this.tab.isStale) {
         this.terminal.writeln(`\x1b[33m⚠️ Stale path: '${this.tab.cwd}' (${this.tab.staleReason || "directory not found"}).\x1b[0m`);
@@ -232,6 +240,7 @@ export class TerminalSession {
     try {
       // A snapshot still loading must land (or be skipped) before the shell starts, never after.
       if (this.restorePromise) await this.restorePromise;
+      if (this.isDisposed) return;
       if (this.showedSnapshot) {
         // Leave a restored TUI's alternate screen and reset leftover modes before the new shell.
         this.terminal.write(newShellPrelude(this.restoredAltScreen));
@@ -250,7 +259,10 @@ export class TerminalSession {
         cols,
         rows,
       });
+      // destroy() ran while pty_create was in flight: its pty_kill found nothing, so kill it here.
+      if (this.isDisposed) await invoke("pty_kill", { id: this.id }).catch(() => {});
     } catch (err) {
+      if (this.isDisposed) return;
       this.tab.status = "stopped";
       this.onStatusChange?.("stopped");
       this.terminal.writeln(`\r\n\x1b[31mFailed to start PTY process: ${err}\x1b[0m`);
@@ -373,6 +385,17 @@ export class TerminalSession {
     await this.startPty();
   }
 
+  private disposeListeners() {
+    if (this.unlistenOutput) {
+      this.unlistenOutput();
+      this.unlistenOutput = null;
+    }
+    if (this.unlistenExit) {
+      this.unlistenExit();
+      this.unlistenExit = null;
+    }
+  }
+
   public async destroy() {
     this.isDisposed = true;
     if (this.unsubscribeTheme) {
@@ -389,14 +412,7 @@ export class TerminalSession {
       clearTimeout(this.repaintTimer);
       this.repaintTimer = null;
     }
-    if (this.unlistenOutput) {
-      this.unlistenOutput();
-      this.unlistenOutput = null;
-    }
-    if (this.unlistenExit) {
-      this.unlistenExit();
-      this.unlistenExit = null;
-    }
+    this.disposeListeners();
     try {
       await invoke("pty_kill", { id: this.id });
     } catch {

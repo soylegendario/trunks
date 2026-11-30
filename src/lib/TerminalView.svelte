@@ -61,6 +61,8 @@
 <style>
   .terminal-wrapper {
     position: absolute;
+    /* xterm's internal z-indexed layers stay below the dividers (3) and the drop highlight (4). */
+    isolation: isolate;
     overflow: hidden;
     background-color: #11111b;
     scrollbar-width: none;
