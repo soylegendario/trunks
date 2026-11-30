@@ -161,3 +161,143 @@ export function resizeSplit(layout: Layout, splitId: string, ratio: number): Lay
 export function ephemeralId(parentId: string, n: number): string {
   return `eph-${parentId}-${n}`;
 }
+
+function paneHolding(node: LayoutNode, tabId: string): Pane | null {
+  return panesOf(node).find((p) => p.tabs.some((t) => t.id === tabId)) ?? null;
+}
+
+function mapPane(node: LayoutNode, paneId: string, fn: (p: Pane) => Pane): LayoutNode {
+  if (node.type === "pane") return node.id === paneId ? fn(node) : node;
+  const a = mapPane(node.a, paneId, fn);
+  const b = mapPane(node.b, paneId, fn);
+  return a === node.a && b === node.b ? node : { ...node, a, b };
+}
+
+/** Removes `paneId` from the tree, replacing its parent split by the sibling. */
+function removePane(node: LayoutNode, paneId: string): { node: LayoutNode; sibling: LayoutNode | null } {
+  if (node.type === "pane") return { node, sibling: null };
+  if (node.a.type === "pane" && node.a.id === paneId) return { node: node.b, sibling: node.b };
+  if (node.b.type === "pane" && node.b.id === paneId) return { node: node.a, sibling: node.a };
+  const ra = removePane(node.a, paneId);
+  if (ra.sibling) return { node: { ...node, a: ra.node }, sibling: ra.sibling };
+  const rb = removePane(node.b, paneId);
+  if (rb.sibling) return { node: { ...node, b: rb.node }, sibling: rb.sibling };
+  return { node, sibling: null };
+}
+
+/** Shared by closeTab, dropTab and reconcileLayout. Returns the same layout if the tab is absent. */
+function removeTabAndCollapse(layout: Layout, tabId: string): Layout {
+  const holder = paneHolding(layout.root, tabId);
+  if (!holder) return layout;
+  const idx = holder.tabs.findIndex((t) => t.id === tabId);
+  const tabs = holder.tabs.filter((t) => t.id !== tabId);
+  if (tabs.length === 0 && panesOf(layout.root).length > 1) {
+    const { node, sibling } = removePane(layout.root, holder.id);
+    const focusedPaneId =
+      layout.focusedPaneId === holder.id && sibling ? panesOf(sibling)[0].id : layout.focusedPaneId;
+    return { ...layout, root: node, focusedPaneId };
+  }
+  const activeIndex =
+    idx < holder.activeIndex ? holder.activeIndex - 1 : Math.max(0, Math.min(holder.activeIndex, tabs.length - 1));
+  const root = mapPane(layout.root, holder.id, (p) => ({ ...p, tabs, activeIndex }));
+  return { ...layout, root };
+}
+
+export function activateTab(layout: Layout, tabId: string): Layout {
+  const holder = paneHolding(layout.root, tabId);
+  if (!holder) return layout;
+  const idx = holder.tabs.findIndex((t) => t.id === tabId);
+  if (holder.activeIndex === idx && layout.focusedPaneId === holder.id) return layout;
+  const root = mapPane(layout.root, holder.id, (p) => ({ ...p, activeIndex: idx }));
+  return { ...layout, root, focusedPaneId: holder.id };
+}
+
+export function focusPane(layout: Layout, paneId: string): Layout {
+  if (layout.focusedPaneId === paneId) return layout;
+  if (!panesOf(layout.root).some((p) => p.id === paneId)) return layout;
+  return { ...layout, focusedPaneId: paneId };
+}
+
+export function closeTab(layout: Layout, tabId: string): Layout {
+  return removeTabAndCollapse(layout, tabId);
+}
+
+function splitPane(
+  layout: Layout,
+  targetId: string,
+  newTab: PaneTabRef,
+  dir: "row" | "col",
+  newFirst: boolean,
+): Layout {
+  const newPane: Pane = { type: "pane", id: `p${layout.seq + 1}`, tabs: [newTab], activeIndex: 0 };
+  const splitId = `s${layout.seq + 1}`;
+  const replace = (node: LayoutNode): LayoutNode => {
+    if (node.type === "pane") {
+      if (node.id !== targetId) return node;
+      return {
+        type: "split",
+        id: splitId,
+        dir,
+        ratio: 0.5,
+        a: newFirst ? newPane : node,
+        b: newFirst ? node : newPane,
+      };
+    }
+    const a = replace(node.a);
+    const b = replace(node.b);
+    return a === node.a && b === node.b ? node : { ...node, a, b };
+  };
+  return { root: replace(layout.root), focusedPaneId: newPane.id, seq: layout.seq + 1 };
+}
+
+export function dropTab(
+  layout: Layout,
+  tab: PaneTabRef,
+  targetPaneId: string,
+  zone: "left" | "right" | "top" | "bottom" | "center",
+): Layout {
+  const target = panesOf(layout.root).find((p) => p.id === targetPaneId);
+  if (!target) return layout;
+  if (target.tabs.length === 1 && target.tabs[0].id === tab.id) return layout;
+  const removed = removeTabAndCollapse(layout, tab.id);
+  if (zone === "center") {
+    const root = mapPane(removed.root, targetPaneId, (p) => ({
+      ...p,
+      tabs: [...p.tabs, tab],
+      activeIndex: p.tabs.length,
+    }));
+    return { ...removed, root, focusedPaneId: targetPaneId };
+  }
+  const dir = zone === "left" || zone === "right" ? "row" : "col";
+  return splitPane(removed, targetPaneId, tab, dir, zone === "left" || zone === "top");
+}
+
+export function addEphemeral(
+  layout: Layout,
+  fromTabId: string,
+  eph: PaneTabRef,
+  dir: "row" | "col",
+): Layout {
+  const holder = paneHolding(layout.root, fromTabId);
+  if (!holder) return layout;
+  return splitPane(layout, holder.id, eph, dir, false);
+}
+
+export function reconcileLayout(layout: Layout, valid: PaneTabRef[]): Layout {
+  const ids = new Set(valid.map((v) => v.id));
+  let next = layout;
+  for (const pane of panesOf(layout.root)) {
+    for (const ref of pane.tabs) {
+      const ok = ids.has(ref.id) && (ref.kind !== "ephemeral" || ids.has(ref.parentId));
+      if (!ok) next = removeTabAndCollapse(next, ref.id);
+    }
+  }
+  const present = new Set(panesOf(next.root).flatMap((p) => p.tabs.map((t) => t.id)));
+  const missing = valid.filter((v) => v.kind !== "ephemeral" && !present.has(v.id));
+  if (missing.length > 0) {
+    const fid = focusedPane(next).id;
+    const root = mapPane(next.root, fid, (p) => ({ ...p, tabs: [...p.tabs, ...missing] }));
+    next = { ...next, root, focusedPaneId: fid };
+  }
+  return next;
+}

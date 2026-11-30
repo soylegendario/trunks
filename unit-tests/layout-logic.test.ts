@@ -2,12 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   DIVIDER,
+  activateTab,
+  addEphemeral,
+  closeTab,
+  dropTab,
+  focusPane,
+  reconcileLayout,
   MIN_RATIO,
   computeRects,
   createLayout,
   ephemeralId,
   placeTabs,
   resizeSplit,
+  type PaneTabRef,
   type Layout,
   type Pane,
   type Split,
@@ -163,4 +170,184 @@ test("ephemeralId is distinct per counter and prefixed eph-", () => {
   assert.notEqual(ephemeralId("t1", 1), ephemeralId("t1", 2));
   assert.ok(ephemeralId("t1", 1).startsWith("eph-"));
   assert.equal(ephemeralId("t1", 7), "eph-t1-7");
+});
+
+const sp = (id: string, dir: "row" | "col", a: Pane | Split, b: Pane | Split): Split => ({
+  type: "split",
+  id,
+  dir,
+  ratio: 0.5,
+  a,
+  b,
+});
+const twoPanes = (): Layout => ({
+  root: sp("s1", "row", pane("p1", ["a", "b"], 1), pane("p2", ["c"])),
+  focusedPaneId: "p2",
+  seq: 3,
+});
+const ids = (n: Layout["root"]): string[] =>
+  n.type === "pane" ? [n.id] : [n.id, ...ids(n.a), ...ids(n.b)];
+
+test("activateTab focuses the holding pane and sets activeIndex; no-ops keep identity", () => {
+  const l = twoPanes();
+  const r = activateTab(l, "a");
+  assert.equal(r.focusedPaneId, "p1");
+  assert.equal(((r.root as Split).a as Pane).activeIndex, 0);
+  assert.strictEqual(activateTab(r, "a"), r);
+  assert.strictEqual(activateTab(l, "zzz"), l);
+});
+
+test("focusPane changes focus; same or unknown pane returns same object", () => {
+  const l = twoPanes();
+  assert.equal(focusPane(l, "p1").focusedPaneId, "p1");
+  assert.strictEqual(focusPane(l, "p2"), l);
+  assert.strictEqual(focusPane(l, "nope"), l);
+});
+
+test("closeTab removes the ref and clamps activeIndex", () => {
+  const l = createLayout([t("a"), t("b"), t("c")], "c");
+  const r = closeTab(l, "c");
+  const p = r.root as Pane;
+  assert.deepEqual(p.tabs.map((x) => x.id), ["a", "b"]);
+  assert.equal(p.activeIndex, 1);
+});
+
+test("closeTab last tab of a non-root pane collapses the split", () => {
+  const r = closeTab(twoPanes(), "c");
+  assert.equal(r.root.type, "pane");
+  assert.equal(r.root.id, "p1");
+  assert.equal(r.focusedPaneId, "p1");
+});
+
+test("closeTab last tab of the only pane leaves one empty pane", () => {
+  const r = closeTab(createLayout([t("a")]), "a");
+  assert.deepEqual((r.root as Pane).tabs, []);
+  assert.equal(r.focusedPaneId, "p1");
+});
+
+test("closeTab keeps a three-pane nesting valid after closing the middle pane", () => {
+  const l: Layout = {
+    root: sp("s1", "row", pane("p1", ["a"]), sp("s2", "col", pane("p2", ["b"]), pane("p3", ["c"]))),
+    focusedPaneId: "p2",
+    seq: 4,
+  };
+  const r = closeTab(l, "b");
+  const root = r.root as Split;
+  assert.equal(root.id, "s1");
+  assert.equal((root.a as Pane).id, "p1");
+  assert.equal((root.b as Pane).id, "p3");
+  assert.equal(r.focusedPaneId, "p3");
+});
+
+test("closeTab unknown id returns the same object", () => {
+  const l = twoPanes();
+  assert.strictEqual(closeTab(l, "nope"), l);
+});
+
+test("dropTab center moves the tab and collapses an emptied source", () => {
+  const r = dropTab(twoPanes(), t("c"), "p1", "center");
+  const p = r.root as Pane;
+  assert.equal(r.root.type, "pane");
+  assert.deepEqual(p.tabs.map((x) => x.id), ["a", "b", "c"]);
+  assert.equal(p.activeIndex, 2);
+  assert.equal(r.focusedPaneId, "p1");
+});
+
+test("dropTab edges: right/bottom put the new pane in b, left/top in a, with the right dir", () => {
+  const cases = [
+    ["right", "row", false],
+    ["bottom", "col", false],
+    ["left", "row", true],
+    ["top", "col", true],
+  ] as const;
+  for (const [zone, dir, first] of cases) {
+    const r = dropTab(twoPanes(), t("c"), "p1", zone);
+    const s = r.root as Split;
+    assert.equal(s.dir, dir, zone);
+    assert.equal(s.ratio, 0.5);
+    const fresh = (first ? s.a : s.b) as Pane;
+    const old = (first ? s.b : s.a) as Pane;
+    assert.deepEqual(fresh.tabs.map((x) => x.id), ["c"], zone);
+    assert.deepEqual(old.tabs.map((x) => x.id), ["a", "b"], zone);
+    assert.equal(r.focusedPaneId, fresh.id);
+  }
+});
+
+test("dropTab edge on a multi-tab pane splits it leaving the rest in the original pane", () => {
+  const l = twoPanes();
+  const r = dropTab(l, t("b"), "p1", "right");
+  assert.equal(r.focusedPaneId, "p4");
+  const found = (r.root as Split).a as Split;
+  assert.equal((found.a as Pane).id, "p1");
+  assert.deepEqual((found.a as Pane).tabs.map((x) => x.id), ["a"]);
+  assert.deepEqual((found.b as Pane).tabs.map((x) => x.id), ["b"]);
+});
+
+test("dropTab sole tab on its own pane is unchanged; unknown target is unchanged", () => {
+  const l = twoPanes();
+  for (const z of ["center", "left", "right", "top", "bottom"] as const) {
+    assert.strictEqual(dropTab(l, t("c"), "p2", z), l);
+  }
+  assert.strictEqual(dropTab(l, t("a"), "nope", "center"), l);
+});
+
+test("addEphemeral splits the parent's pane: parent in a, ephemeral in b, focus on the new pane", () => {
+  const eph: PaneTabRef = { kind: "ephemeral", id: ephemeralId("c", 1), parentId: "c" };
+  const l = createLayout([t("c")]);
+  const r = addEphemeral(l, "c", eph, "col");
+  const s = r.root as Split;
+  assert.equal(s.dir, "col");
+  assert.equal((s.a as Pane).tabs[0].id, "c");
+  assert.equal((s.b as Pane).tabs[0].id, eph.id);
+  assert.equal(r.focusedPaneId, (s.b as Pane).id);
+});
+
+test("addEphemeral from an ephemeral id splits that ephemeral's pane; unknown id unchanged", () => {
+  const e1: PaneTabRef = { kind: "ephemeral", id: "eph-c-1", parentId: "c" };
+  const e2: PaneTabRef = { kind: "ephemeral", id: "eph-eph-c-1-1", parentId: "eph-c-1" };
+  const l1 = addEphemeral(createLayout([t("c")]), "c", e1, "row");
+  const l2 = addEphemeral(l1, "eph-c-1", e2, "col");
+  const outer = l2.root as Split;
+  assert.equal((outer.a as Pane).tabs[0].id, "c");
+  const inner = outer.b as Split;
+  assert.equal(inner.dir, "col");
+  assert.equal((inner.b as Pane).tabs[0].id, e2.id);
+  assert.strictEqual(addEphemeral(l2, "nope", e2, "row"), l2);
+});
+
+test("reconcileLayout removes absent refs, including an ephemeral whose parent is missing", () => {
+  const eph: PaneTabRef = { kind: "ephemeral", id: "eph-c-1", parentId: "c" };
+  const l = addEphemeral(createLayout([t("c"), t("d")]), "c", eph, "row");
+  const r = reconcileLayout(l, [t("d"), eph]);
+  assert.equal(r.root.type, "pane");
+  assert.deepEqual((r.root as Pane).tabs.map((x) => x.id), ["d"]);
+});
+
+test("reconcileLayout appends new tabs to the focused pane and never adds ephemerals", () => {
+  const l = twoPanes();
+  const eph: PaneTabRef = { kind: "ephemeral", id: "eph-x-1", parentId: "x" };
+  const r = reconcileLayout(l, [t("a"), t("b"), t("c"), t("n"), eph, { kind: "file", id: "f" }]);
+  const focused = (r.root as Split).b as Pane;
+  assert.deepEqual(focused.tabs.map((x) => x.id), ["c", "n", "f"]);
+  assert.ok(!ids(r.root).includes("eph-x-1"));
+});
+
+test("reconcileLayout drops refs from other worktrees and is idempotent by identity", () => {
+  const l = twoPanes();
+  const r = reconcileLayout(l, [t("c"), t("new")]);
+  assert.deepEqual((r.root as Pane).tabs.map((x) => x.id), ["c", "new"]);
+  assert.equal(r.focusedPaneId, "p2");
+  assert.strictEqual(reconcileLayout(r, [t("c"), t("new")]), r);
+});
+
+test("pane and split ids stay unique after several operations", () => {
+  let l = createLayout([t("a"), t("b"), t("c"), t("d")]);
+  l = dropTab(l, t("b"), "p1", "right");
+  l = dropTab(l, t("c"), "p1", "bottom");
+  l = addEphemeral(l, "d", { kind: "ephemeral", id: "eph-d-1", parentId: "d" }, "row");
+  l = closeTab(l, "b");
+  l = dropTab(l, t("d"), "p1", "left");
+  const all = ids(l.root);
+  assert.equal(new Set(all).size, all.length);
+  assert.ok(all.includes(l.focusedPaneId));
 });
