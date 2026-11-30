@@ -1,0 +1,163 @@
+// Pure layout-tree model for terminal splits. Layouts are immutable data.
+
+export type Rect = { x: number; y: number; w: number; h: number };
+
+export type PaneTabRef =
+  | { kind: "terminal"; id: string }
+  | { kind: "file"; id: string }
+  | { kind: "ephemeral"; id: string; parentId: string };
+
+export type Pane = {
+  type: "pane";
+  id: string;
+  tabs: PaneTabRef[];
+  activeIndex: number;
+};
+
+export type Split = {
+  type: "split";
+  id: string;
+  /** row = a left / b right, col = a top / b bottom */
+  dir: "row" | "col";
+  ratio: number;
+  a: LayoutNode;
+  b: LayoutNode;
+};
+
+export type LayoutNode = Pane | Split;
+
+export type Layout = {
+  root: LayoutNode;
+  focusedPaneId: string;
+  /** Counter used to generate ids `p<n>` / `s<n>`. */
+  seq: number;
+};
+
+export type PaneRect = { paneId: string; rect: Rect };
+export type DividerRect = {
+  splitId: string;
+  dir: "row" | "col";
+  rect: Rect;
+  splitBounds: Rect;
+};
+export type Placement = {
+  paneId: string;
+  rect: Rect;
+  active: boolean;
+  focused: boolean;
+};
+
+export const MIN_RATIO = 0.15;
+export const DIVIDER = 4;
+
+export function createLayout(tabs: PaneTabRef[], activeId?: string): Layout {
+  const found = activeId === undefined ? -1 : tabs.findIndex((t) => t.id === activeId);
+  const activeIndex = found >= 0 ? found : Math.max(0, tabs.length - 1);
+  const pane: Pane = { type: "pane", id: "p1", tabs: [...tabs], activeIndex };
+  return { root: pane, focusedPaneId: pane.id, seq: 1 };
+}
+
+function panesOf(node: LayoutNode): Pane[] {
+  return node.type === "pane" ? [node] : [...panesOf(node.a), ...panesOf(node.b)];
+}
+
+export function findPane(layout: Layout, tabId: string): Pane | null {
+  return panesOf(layout.root).find((p) => p.tabs.some((t) => t.id === tabId)) ?? null;
+}
+
+export function focusedPane(layout: Layout): Pane {
+  const panes = panesOf(layout.root);
+  return panes.find((p) => p.id === layout.focusedPaneId) ?? panes[0];
+}
+
+export function activeRef(layout: Layout): PaneTabRef | null {
+  const pane = focusedPane(layout);
+  return pane.tabs[pane.activeIndex] ?? null;
+}
+
+export function computeRects(
+  layout: Layout,
+  bounds: Rect,
+): { panes: PaneRect[]; dividers: DividerRect[] } {
+  const panes: PaneRect[] = [];
+  const dividers: DividerRect[] = [];
+
+  const walk = (node: LayoutNode, rect: Rect): void => {
+    if (node.type === "pane") {
+      panes.push({ paneId: node.id, rect });
+      return;
+    }
+    const horizontal = node.dir === "row";
+    const total = horizontal ? rect.w : rect.h;
+    const available = Math.max(0, total - DIVIDER);
+    const aSize = Math.max(0, Math.floor(available * node.ratio));
+    const bSize = Math.max(0, available - aSize);
+    if (horizontal) {
+      const aRect = { x: rect.x, y: rect.y, w: aSize, h: Math.max(0, rect.h) };
+      const dRect = { x: rect.x + aSize, y: rect.y, w: DIVIDER, h: Math.max(0, rect.h) };
+      const bRect = { x: rect.x + aSize + DIVIDER, y: rect.y, w: bSize, h: Math.max(0, rect.h) };
+      dividers.push({ splitId: node.id, dir: node.dir, rect: dRect, splitBounds: rect });
+      walk(node.a, aRect);
+      walk(node.b, bRect);
+    } else {
+      const aRect = { x: rect.x, y: rect.y, w: Math.max(0, rect.w), h: aSize };
+      const dRect = { x: rect.x, y: rect.y + aSize, w: Math.max(0, rect.w), h: DIVIDER };
+      const bRect = { x: rect.x, y: rect.y + aSize + DIVIDER, w: Math.max(0, rect.w), h: bSize };
+      dividers.push({ splitId: node.id, dir: node.dir, rect: dRect, splitBounds: rect });
+      walk(node.a, aRect);
+      walk(node.b, bRect);
+    }
+  };
+
+  walk(layout.root, bounds);
+  return { panes, dividers };
+}
+
+export function placeTabs(
+  layout: Layout,
+  panes: PaneRect[],
+  barHeight: number,
+): Map<string, Placement> {
+  const out = new Map<string, Placement>();
+  const byId = new Map(panesOf(layout.root).map((p) => [p.id, p]));
+  for (const { paneId, rect } of panes) {
+    const pane = byId.get(paneId);
+    if (!pane) continue;
+    const body: Rect = {
+      x: rect.x,
+      y: rect.y + barHeight,
+      w: rect.w,
+      h: Math.max(0, rect.h - barHeight),
+    };
+    pane.tabs.forEach((tab, i) => {
+      out.set(tab.id, {
+        paneId,
+        rect: body,
+        active: i === pane.activeIndex,
+        focused: paneId === layout.focusedPaneId,
+      });
+    });
+  }
+  return out;
+}
+
+export function resizeSplit(layout: Layout, splitId: string, ratio: number): Layout {
+  const clamped = Math.min(1 - MIN_RATIO, Math.max(MIN_RATIO, ratio));
+  let changed = false;
+  const walk = (node: LayoutNode): LayoutNode => {
+    if (node.type === "pane") return node;
+    if (node.id === splitId) {
+      changed = true;
+      return { ...node, ratio: clamped };
+    }
+    const a = walk(node.a);
+    const b = walk(node.b);
+    return a === node.a && b === node.b ? node : { ...node, a, b };
+  };
+  const root = walk(layout.root);
+  return changed ? { ...layout, root } : layout;
+}
+
+export function ephemeralId(parentId: string, n: number): string {
+  return `eph-${parentId}-${n}`;
+}
