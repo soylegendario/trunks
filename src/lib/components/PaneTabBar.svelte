@@ -24,10 +24,19 @@
     onNewTerminal(): void;
     onStartShell(id: string): void;
     onRestart(id: string): void;
+    /** Opens an ephemeral shell beside this pane: row = to the right, col = below. */
+    onSplit(dir: "row" | "col"): void;
   }
 
-  let { items, activeIndex, focused, onSelect, onClose, onNewTerminal, onStartShell, onRestart }: Props =
+  let { items, activeIndex, focused, onSelect, onClose, onNewTerminal, onStartShell, onRestart, onSplit }: Props =
     $props();
+
+  let active = $derived(items[activeIndex]);
+  // Split buttons belong to terminals only; a stopped/restored terminal has no live shell to split.
+  let showSplit = $derived(active?.kind === "terminal" || active?.kind === "ephemeral");
+  let canSplit = $derived(
+    active?.kind === "ephemeral" || (active?.kind === "terminal" && active.tab.status === "running")
+  );
 </script>
 
 <div class="pane-bar">
@@ -132,7 +141,7 @@
               e.stopPropagation();
               onClose(item);
             }}
-            title="Close">×</button
+            title="Close shell">×</button
           >
         </div>
       {/if}
@@ -141,6 +150,34 @@
       +
     </button>
   </div>
+  {#if showSplit}
+    <div class="split-actions">
+      <button
+        class="split-btn"
+        disabled={!canSplit}
+        onclick={() => onSplit("row")}
+        title="Split right: open a shell beside this terminal"
+        aria-label="Split right"
+      >
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2">
+          <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" />
+          <line x1="8" y1="2.75" x2="8" y2="13.25" />
+        </svg>
+      </button>
+      <button
+        class="split-btn"
+        disabled={!canSplit}
+        onclick={() => onSplit("col")}
+        title="Split down: open a shell below this terminal"
+        aria-label="Split down"
+      >
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2">
+          <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" />
+          <line x1="1.75" y1="8" x2="14.25" y2="8" />
+        </svg>
+      </button>
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -315,6 +352,36 @@
   .new-tab-btn:hover {
     background-color: #181825;
     color: var(--accent-primary, #9448f8);
+  }
+
+  .split-actions {
+    display: flex;
+    align-items: center;
+    height: 100%;
+    flex-shrink: 0;
+    padding: 0 4px;
+    gap: 2px;
+  }
+
+  .split-btn {
+    background: transparent;
+    border: none;
+    color: #a6adc8;
+    padding: 4px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+  }
+
+  .split-btn:hover:not(:disabled) {
+    background-color: #181825;
+    color: var(--accent-primary, #9448f8);
+  }
+
+  .split-btn:disabled {
+    color: #45475a;
+    cursor: default;
   }
 
   .file-ico {

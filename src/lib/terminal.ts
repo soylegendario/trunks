@@ -72,16 +72,20 @@ export class TerminalSession {
   private showedSnapshot = false;
   private unsubscribeTheme: (() => void) | null = null;
   private onTitleChange?: (title: string) => void;
+  /** False for ephemeral split shells: never captured, never restored. */
+  private readonly snapshots: boolean;
 
   constructor(
     tab: TerminalTab,
     onStatusChange?: (status: "running" | "stopped") => void,
-    onTitleChange?: (title: string) => void
+    onTitleChange?: (title: string) => void,
+    options?: { snapshots?: boolean }
   ) {
     this.id = tab.id;
     this.tab = tab;
+    this.snapshots = options?.snapshots ?? true;
     this.capture = new CaptureController({
-      isEnabled: isSnapshotsEnabledLocal,
+      isEnabled: this.snapshots ? isSnapshotsEnabledLocal : () => false,
       capture: () => this.performCapture(),
       now: () => Date.now(),
       schedule: (fn, ms) => setTimeout(fn, ms),
@@ -256,6 +260,7 @@ export class TerminalSession {
   /** Shows the stored snapshot (if any) above the restored-tab notice. Never throws. */
   private async restoreSnapshot() {
     const restorable = () =>
+      this.snapshots &&
       !this.isDisposed &&
       shouldRestoreSnapshot({
         enabled: isSnapshotsEnabledLocal(),

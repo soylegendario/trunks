@@ -29,9 +29,12 @@
   import {
     activateTab,
     activeRef,
+    addEphemeral,
     closeTab as closeLayoutTab,
     computeRects,
     createLayout,
+    ephemeralId,
+    findPane,
     panesOf,
     placeTabs,
     reconcileLayout,
@@ -74,11 +77,18 @@
   }
 
   function closeFileTab(id: string) {
-    const wasActive = activeFileId === id;
+    // Decided on the pane that holds the tab, not on the focused-pane mirror: closing a tab in an
+    // unfocused pane must never activate or focus a tab in another pane.
+    const holder = findPane(layout, id);
+    const wasFocusedActive =
+      !!holder && holder.id === layout.focusedPaneId && holder.tabs[holder.activeIndex]?.id === id;
     fileTabs = fileTabs.filter((f) => f.id !== id);
     let next = closeLayoutTab(layout, id);
-    // As before: closing the active read-only tab returns to the terminal underneath it.
-    if (wasActive && activeTabId) next = activateTab(next, activeTabId);
+    // As before: closing the focused read-only tab returns to the terminal underneath it, but only
+    // when that terminal sits in the same pane.
+    if (wasFocusedActive && activeTabId && findPane(next, activeTabId)?.id === holder.id) {
+      next = activateTab(next, activeTabId);
+    }
     commitLayout(next);
   }
 
@@ -131,6 +141,12 @@
   let tabs = $state<TerminalTab[]>([]);
   let activeTabId = $state<string>("");
   let sessions = $state<Map<string, TerminalSession>>(new Map());
+  // Ephemeral split shells, keyed by their PTY id. Deliberately apart from `tabs`/`sessions`: never
+  // persisted, never in the sidebar, never snapshotted or flushed. The Map is replaced (not mutated)
+  // on every change so the rendering reacts.
+  let ephemerals = $state<Map<string, { parentId: string; session: TerminalSession }>>(new Map());
+  /** Last ephemeral number per parent tab; only grows, so an id is never reused. */
+  const ephemeralCounters = new Map<string, number>();
   let dbStatus = $state<string>("Connecting to SQLite...");
   let isLoaded = $state(false);
 
@@ -151,6 +167,9 @@
   let validRefs = $derived<PaneTabRef[]>([
     ...visibleTabs.map((t): PaneTabRef => ({ kind: "terminal", id: t.id })),
     ...visibleFileTabs.map((f): PaneTabRef => ({ kind: "file", id: f.id })),
+    // Live ephemerals stay valid; reconcileLayout still drops one whose parent is not visible here
+    // and never adds them to a layout.
+    ...[...ephemerals].map(([id, e]): PaneTabRef => ({ kind: "ephemeral", id, parentId: e.parentId })),
   ]);
   let layout = $derived(layouts[layoutKey] ?? createLayout(validRefs));
 
@@ -171,6 +190,7 @@
 
   // activeTabId / activeFileId mirror the focused pane's active tab. With a read-only tab active,
   // activeTabId keeps the terminal underneath it (as before), so persistence and the sidebar work.
+  // With an ephemeral shell active it is the shell's parent tab (the shell belongs to it).
   $effect(() => {
     const ref = activeRef(layout);
     if (ref?.kind === "file") {
@@ -179,8 +199,18 @@
       if (!visibleTabs.some((t) => t.id === current)) activeTabId = visibleTabs.at(-1)?.id ?? "";
     } else {
       activeFileId = "";
-      activeTabId = ref?.kind === "terminal" ? ref.id : "";
+      activeTabId = ref?.kind === "terminal" ? ref.id : ref?.kind === "ephemeral" ? ref.parentId : "";
     }
+  });
+
+  // Orphan sweep, the single cleanup path for ephemerals whose parent tab no longer exists (closed
+  // tab, or any future path that removes tabs). Checked against all tabs, not the visible ones, so
+  // switching worktree never kills a shell. closeEphemeral replaces the Map, so this re-runs once
+  // and finds nothing more.
+  $effect(() => {
+    const live = new Set(tabs.map((t) => t.id));
+    const orphans = [...ephemerals].filter(([, e]) => !live.has(e.parentId)).map(([id]) => id);
+    if (orphans.length > 0) untrack(() => orphans.forEach(closeEphemeral));
   });
 
   $effect(() => {
@@ -209,7 +239,7 @@
       const file = fileTabs.find((f) => f.id === ref.id);
       return file ? { kind: "file", file } : null;
     }
-    return { kind: "ephemeral", id: ref.id, title: "shell" };
+    return ephemerals.has(ref.id) ? { kind: "ephemeral", id: ref.id, title: "shell" } : null;
   }
 
   let paneViews = $derived.by((): PaneView[] => {
@@ -234,6 +264,7 @@
   // Read-only viewers mount only while they are a pane's active tab; keyed by tab id so a layout
   // change moves them without remounting.
   let viewers = $derived(paneViews.flatMap((v) => (v.viewer ? [v.viewer] : [])));
+  let ephemeralList = $derived([...ephemerals]);
 
   // M1 Acceptance Checklist State
   let checklist = $state({
@@ -435,11 +466,66 @@
     }
   }
 
-  /** Activates a terminal tab and gives it keyboard focus (also when it already was active). */
+  /**
+   * Opens an ephemeral shell split from the active item of `paneId` (default: the focused pane).
+   * On an ephemeral it opens a sibling of the same parent (flat, never nested). The new pane is
+   * focused, so its TerminalView takes keyboard focus once mounted.
+   */
+  function splitActive(dir: "row" | "col", paneId = layout.focusedPaneId) {
+    const pane = panesOf(layout.root).find((p) => p.id === paneId);
+    const ref = pane?.tabs[pane.activeIndex];
+    if (!ref || ref.kind === "file") return;
+    const parentId = ref.kind === "ephemeral" ? ref.parentId : ref.id;
+    const parent = tabs.find((t) => t.id === parentId);
+    if (!parent) return;
+    // Same gate as the buttons: a stopped/restored terminal has no live shell to split from.
+    if (ref.kind === "terminal" && parent.status !== "running") return;
+
+    const n = (ephemeralCounters.get(parentId) ?? 0) + 1;
+    ephemeralCounters.set(parentId, n);
+    const id = ephemeralId(parentId, n);
+    // Layout first (computed from the current layout, before validRefs sees the new shell).
+    const next = addEphemeral(layout, ref.id, { kind: "ephemeral", id, parentId }, dir);
+    if (next === layout) return;
+    const session: TerminalSession = new TerminalSession(
+      { id, title: "shell", cwd: parent.cwd, status: "running" },
+      (status) => {
+        if (status !== "stopped") return;
+        // `exit` closes the pane. Deferred past the exit handler's "[Process completed]" write and
+        // chained behind it, so xterm is never disposed with a write still queued.
+        queueMicrotask(() => {
+          if (ephemerals.has(id)) session.terminal.write("", () => closeEphemeral(id));
+        });
+      },
+      undefined,
+      { snapshots: false }
+    );
+    ephemerals = new Map(ephemerals).set(id, { parentId, session });
+    commitLayout(next);
+  }
+
+  /** Closes an ephemeral shell: drops it from every layout and kills its PTY. Idempotent. */
+  function closeEphemeral(id: string) {
+    const eph = ephemerals.get(id);
+    if (!eph) return;
+    const next = new Map(ephemerals);
+    next.delete(id);
+    ephemerals = next;
+    let changed = false;
+    const nextLayouts: Record<string, Layout> = {};
+    for (const [key, l] of Object.entries(layouts)) {
+      nextLayouts[key] = closeLayoutTab(l, id);
+      if (nextLayouts[key] !== l) changed = true;
+    }
+    if (changed) layouts = nextLayouts;
+    void eph.session.destroy();
+  }
+
+  /** Activates a terminal or ephemeral shell and gives it keyboard focus (also when already active). */
   function selectTab(id: string) {
     activate(id);
     requestAnimationFrame(() => {
-      const currentSession = sessions.get(id);
+      const currentSession = sessions.get(id) ?? ephemerals.get(id)?.session;
       currentSession?.fit();
       currentSession?.terminal.focus();
     });
@@ -447,13 +533,14 @@
 
   function selectBarItem(item: PaneBarItem | undefined) {
     if (!item) return;
-    if (item.kind === "terminal") selectTab(item.tab.id);
-    else activate(paneBarItemId(item));
+    if (item.kind === "file") activate(item.file.id);
+    else selectTab(paneBarItemId(item));
   }
 
   function closeBarItem(item: PaneBarItem) {
     if (item.kind === "terminal") void closeTab(item.tab.id);
     else if (item.kind === "file") closeFileTab(item.file.id);
+    else closeEphemeral(item.id);
   }
 
   function sendQuickCommand(cmd: string) {
@@ -600,6 +687,9 @@
       await session.destroy();
     }
     sessions.clear();
+    for (const { session } of ephemerals.values()) {
+      await session.destroy();
+    }
   });
 </script>
 
@@ -675,6 +765,7 @@
               onNewTerminal={newTerminalInSelection}
               onStartShell={startShellOnTab}
               onRestart={restartTab}
+              onSplit={(dir) => splitActive(dir, view.paneId)}
             />
           </div>
           {#if view.items.length === 0}
@@ -703,6 +794,15 @@
               rect={placement?.rect ?? null}
             />
           {/if}
+        {/each}
+        {#each ephemeralList as [id, eph] (id)}
+          {@const placement = placements.get(id)}
+          <TerminalView
+            session={eph.session}
+            isActive={placement?.active ?? false}
+            focused={placement?.focused ?? false}
+            rect={placement?.rect ?? null}
+          />
         {/each}
         {#each viewers as { file, rect } (file.id)}
           <div
