@@ -557,8 +557,23 @@
   // Tab drag (pointer events only: HTML5 drag-and-drop is unreliable in the Tauri webview on Windows).
   const DRAG_THRESHOLD = 5;
   type DropTarget = { paneId: string; zone: DropZone; rect: Rect };
-  let tabDrag = $state<{ label: string; x: number; y: number; target: DropTarget | null } | null>(null);
+  let tabDrag = $state<{
+    refId: string;
+    key: string;
+    label: string;
+    x: number;
+    y: number;
+    target: DropTarget | null;
+  } | null>(null);
   let cancelTabDrag: (() => void) | null = null;
+
+  // A drag whose tab left the current layout (closed mid-drag, or the worktree switched) is cancelled:
+  // dropping it would inject a stale ref. tabDrag only exists past the threshold, and the dragged tab
+  // is in the layout then; cancelling sets it to null, so this re-runs once and stops.
+  $effect(() => {
+    if (!tabDrag) return;
+    if (tabDrag.key !== layoutKey || !findPane(layout, tabDrag.refId)) untrack(() => cancelTabDrag?.());
+  });
 
   /** The pane and zone under a client point, in `.center-content` coordinates; null outside every pane. */
   function dropTargetAt(clientX: number, clientY: number): DropTarget | null {
@@ -597,6 +612,7 @@
         : item.file.mode === "commit"
           ? (item.file.title ?? item.file.path)
           : (item.file.path.split("/").pop() ?? item.file.path);
+    const key = layoutKey;
     const handle = e.currentTarget as HTMLElement;
     const { pointerId, clientX: startX, clientY: startY } = e;
     let started = false;
@@ -612,7 +628,7 @@
         } catch {}
         document.body.classList.add("tab-dragging");
       }
-      tabDrag = { label, x: ev.clientX, y: ev.clientY, target: dropTargetAt(ev.clientX, ev.clientY) };
+      tabDrag = { refId: ref.id, key, label, x: ev.clientX, y: ev.clientY, target: dropTargetAt(ev.clientX, ev.clientY) };
     };
     const onUp = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
@@ -627,7 +643,8 @@
       };
       window.addEventListener("click", swallowClick, true);
       setTimeout(() => window.removeEventListener("click", swallowClick, true), 0);
-      if (!target) return;
+      // The tab may have left the layout since the press (closed, or another worktree shown).
+      if (!target || layoutKey !== key || !findPane(layout, ref.id)) return;
       // The layout at release time (dropTab returns the same object for a no-op drop).
       commitLayout(dropTab(layout, ref, target.paneId, target.zone));
       if (ref.kind === "terminal") selectTab(ref.id);
