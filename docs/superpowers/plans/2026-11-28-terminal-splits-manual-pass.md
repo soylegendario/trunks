@@ -32,6 +32,8 @@ Run with `npm run tauri dev`. Not yet performed (agents cannot run the Tauri GUI
 
 - [ ] Run `seq 1 500` in a terminal, drag it to each edge and the centre of another pane, then back: scrollback and the running process survive (no remount).
 - [ ] A read-only tab can be dragged too; Esc cancels a drag; a plain click still selects.
+- [ ] While dragging, the drop highlight and floating label are visible above xterm panes.
+- [ ] The highlight is also visible above the 4 px dividers, and releasing over a divider gap simply cancels the drop.
 - [ ] Dragging the only tab of the only pane does nothing.
 - [ ] Sidebar click on a terminal in a non-focused pane focuses that pane; opening a file puts it in the focused pane.
 
