@@ -7,6 +7,7 @@ import {
   closeTab,
   dropTab,
   focusPane,
+  hitTestDropZone,
   reconcileLayout,
   MIN_RATIO,
   computeRects,
@@ -405,4 +406,26 @@ test("ratioFromPointer stays finite for zero-size split bounds", () => {
   assert.ok(Number.isFinite(r));
   const ratio = (resizeSplit(layout, "s1", r).root as Split).ratio;
   assert.ok(ratio >= MIN_RATIO && ratio <= 1 - MIN_RATIO);
+});
+
+const dropRect = { x: 0, y: 0, w: 1000, h: 600 };
+for (const [x, y, zone] of [
+  [500, 300, "center"],
+  [10, 300, "left"],
+  [990, 300, "right"],
+  [500, 10, "top"],
+  [500, 590, "bottom"],
+  [5, 5, "left"],
+  [250, 300, "center"],
+] as const) {
+  test(`hitTestDropZone (${x}, ${y}) on 1000x600 is ${zone}`, () => {
+    assert.equal(hitTestDropZone(dropRect, { x, y }), zone);
+  });
+}
+
+test("hitTestDropZone honours the rect origin", () => {
+  const r = { x: 300, y: 200, w: 400, h: 400 };
+  assert.equal(hitTestDropZone(r, { x: 310, y: 400 }), "left");
+  assert.equal(hitTestDropZone(r, { x: 500, y: 590 }), "bottom");
+  assert.equal(hitTestDropZone(r, { x: 500, y: 400 }), "center");
 });

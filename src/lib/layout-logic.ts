@@ -33,6 +33,8 @@ export type Layout = {
   seq: number;
 };
 
+export type DropZone = "left" | "right" | "top" | "bottom" | "center";
+
 export type PaneRect = { paneId: string; rect: Rect };
 export type DividerRect = {
   splitId: string;
@@ -268,7 +270,7 @@ export function dropTab(
   layout: Layout,
   tab: PaneTabRef,
   targetPaneId: string,
-  zone: "left" | "right" | "top" | "bottom" | "center",
+  zone: DropZone,
 ): Layout {
   const target = panesOf(layout.root).find((p) => p.id === targetPaneId);
   if (!target) return layout;
@@ -285,6 +287,26 @@ export function dropTab(
   }
   const dir = zone === "left" || zone === "right" ? "row" : "col";
   return splitPane(removed, targetPaneId, tab, dir, zone === "left" || zone === "top");
+}
+
+/** Edge band of a pane, as a fraction of its width (left/right) or height (top/bottom). */
+const EDGE_BAND = 0.25;
+
+/**
+ * The drop zone of `p` inside `rect` (same coordinate space): the nearest side by normalised
+ * distance when that distance is strictly below the edge band, otherwise the centre.
+ */
+export function hitTestDropZone(rect: Rect, p: { x: number; y: number }): DropZone {
+  if (!(rect.w > 0 && rect.h > 0)) return "center";
+  const edges: [DropZone, number][] = [
+    ["left", (p.x - rect.x) / rect.w],
+    ["right", (rect.x + rect.w - p.x) / rect.w],
+    ["top", (p.y - rect.y) / rect.h],
+    ["bottom", (rect.y + rect.h - p.y) / rect.h],
+  ];
+  let best: [DropZone, number] = ["center", EDGE_BAND];
+  for (const edge of edges) if (edge[1] < best[1]) best = edge;
+  return best[0];
 }
 
 export function addEphemeral(

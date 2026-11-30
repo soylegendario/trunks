@@ -26,10 +26,28 @@
     onRestart(id: string): void;
     /** Opens an ephemeral shell beside this pane: row = to the right, col = below. */
     onSplit(dir: "row" | "col"): void;
+    /** A press on a draggable tab (terminal or read-only), never from one of its buttons. */
+    onTabPointerDown(item: PaneBarItem, e: PointerEvent): void;
   }
 
-  let { items, activeIndex, focused, onSelect, onClose, onNewTerminal, onStartShell, onRestart, onSplit }: Props =
-    $props();
+  let {
+    items,
+    activeIndex,
+    focused,
+    onSelect,
+    onClose,
+    onNewTerminal,
+    onStartShell,
+    onRestart,
+    onSplit,
+    onTabPointerDown,
+  }: Props = $props();
+
+  /** Wired on terminal and read-only tabs only (ephemeral shells have no drag handle). Buttons keep their click. */
+  function tabPointerDown(item: PaneBarItem, e: PointerEvent) {
+    if ((e.target as Element | null)?.closest("button")) return;
+    onTabPointerDown(item, e);
+  }
 
   let active = $derived(items[activeIndex]);
   // Split buttons belong to terminals only; a stopped/restored terminal has no live shell to split.
@@ -52,6 +70,7 @@
           class:is-restored={tab.isRestored}
           class:is-stale={tab.isStale}
           onclick={() => onSelect(i)}
+          onpointerdown={(e) => tabPointerDown(item, e)}
         >
           <span
             class="tab-status-dot"
@@ -118,7 +137,12 @@
         {@const f = item.file}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="tab" class:active={i === activeIndex} onclick={() => onSelect(i)}>
+        <div
+          class="tab"
+          class:active={i === activeIndex}
+          onclick={() => onSelect(i)}
+          onpointerdown={(e) => tabPointerDown(item, e)}
+        >
           <span class="file-ico">{f.mode === "commit" ? "●" : f.mode === "diff" ? "±" : "▤"}</span>
           <span class="tab-title" title={f.path}>{f.mode === "commit" ? f.title : f.path.split("/").pop()}</span>
           <button

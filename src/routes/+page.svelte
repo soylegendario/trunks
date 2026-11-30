@@ -34,13 +34,16 @@
     closeTab as closeLayoutTab,
     computeRects,
     createLayout,
+    dropTab,
     ephemeralId,
     findPane,
     focusPane,
+    hitTestDropZone,
     panesOf,
     placeTabs,
     resizeSplit,
     reconcileLayout,
+    type DropZone,
     type Layout,
     type PaneTabRef,
     type Rect,
@@ -551,6 +554,114 @@
     else selectTab(paneBarItemId(item));
   }
 
+  // Tab drag (pointer events only: HTML5 drag-and-drop is unreliable in the Tauri webview on Windows).
+  const DRAG_THRESHOLD = 5;
+  type DropTarget = { paneId: string; zone: DropZone; rect: Rect };
+  let tabDrag = $state<{ label: string; x: number; y: number; target: DropTarget | null } | null>(null);
+  let cancelTabDrag: (() => void) | null = null;
+
+  /** The pane and zone under a client point, in `.center-content` coordinates; null outside every pane. */
+  function dropTargetAt(clientX: number, clientY: number): DropTarget | null {
+    if (!centerContentEl) return null;
+    const origin = centerContentEl.getBoundingClientRect();
+    const p = { x: clientX - origin.left, y: clientY - origin.top };
+    const hit = paneRects.find(
+      ({ rect }) => p.x >= rect.x && p.x < rect.x + rect.w && p.y >= rect.y && p.y < rect.y + rect.h
+    );
+    return hit ? { paneId: hit.paneId, zone: hitTestDropZone(hit.rect, p), rect: hit.rect } : null;
+  }
+
+  /** The highlighted area for a zone: the half an edge drop would create, or the whole pane. */
+  function zoneRect({ rect, zone }: DropTarget): Rect {
+    const halfW = Math.floor(rect.w / 2);
+    const halfH = Math.floor(rect.h / 2);
+    if (zone === "left") return { ...rect, w: halfW };
+    if (zone === "right") return { ...rect, x: rect.x + rect.w - halfW, w: halfW };
+    if (zone === "top") return { ...rect, h: halfH };
+    if (zone === "bottom") return { ...rect, y: rect.y + rect.h - halfH, h: halfH };
+    return rect;
+  }
+
+  /**
+   * Press on a terminal or read-only tab. Below the threshold nothing happens (the click selects the
+   * tab as before); past it the tab follows the pointer and the release drops it on the hovered pane.
+   */
+  function startTabDrag(item: PaneBarItem, e: PointerEvent) {
+    if (item.kind === "ephemeral" || e.button !== 0 || !e.isPrimary) return;
+    cancelTabDrag?.();
+    const ref: PaneTabRef =
+      item.kind === "terminal" ? { kind: "terminal", id: item.tab.id } : { kind: "file", id: item.file.id };
+    const label =
+      item.kind === "terminal"
+        ? item.tab.title
+        : item.file.mode === "commit"
+          ? (item.file.title ?? item.file.path)
+          : (item.file.path.split("/").pop() ?? item.file.path);
+    const handle = e.currentTarget as HTMLElement;
+    const { pointerId, clientX: startX, clientY: startY } = e;
+    let started = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (!started) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < DRAG_THRESHOLD) return;
+        started = true;
+        // Capture keeps the events away from xterm/viewers under the pointer, also outside the window.
+        try {
+          handle.setPointerCapture(pointerId);
+        } catch {}
+        document.body.classList.add("tab-dragging");
+      }
+      tabDrag = { label, x: ev.clientX, y: ev.clientY, target: dropTargetAt(ev.clientX, ev.clientY) };
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const wasDrag = started;
+      const target = wasDrag ? dropTargetAt(ev.clientX, ev.clientY) : null;
+      end();
+      if (!wasDrag) return;
+      // The click that follows this release must not select whatever tab now sits under it.
+      const swallowClick = (c: MouseEvent) => {
+        c.stopPropagation();
+        c.preventDefault();
+      };
+      window.addEventListener("click", swallowClick, true);
+      setTimeout(() => window.removeEventListener("click", swallowClick, true), 0);
+      if (!target) return;
+      // The layout at release time (dropTab returns the same object for a no-op drop).
+      commitLayout(dropTab(layout, ref, target.paneId, target.zone));
+      if (ref.kind === "terminal") selectTab(ref.id);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (!started || ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      end();
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", end);
+      try {
+        if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+      } catch {}
+      document.body.classList.remove("tab-dragging");
+      tabDrag = null;
+      cancelTabDrag = null;
+    };
+    cancelTabDrag = end;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", end);
+    // Capture phase: Escape cancels the drag instead of reaching the focused terminal.
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", end);
+  }
+
+  onDestroy(() => cancelTabDrag?.());
+
   function closeBarItem(item: PaneBarItem) {
     if (item.kind === "terminal") void closeTab(item.tab.id);
     else if (item.kind === "file") closeFileTab(item.file.id);
@@ -780,6 +891,7 @@
               onStartShell={startShellOnTab}
               onRestart={restartTab}
               onSplit={(dir) => splitActive(dir, view.paneId)}
+              onTabPointerDown={startTabDrag}
             />
           </div>
           {#if view.items.length === 0}
@@ -841,6 +953,16 @@
           dividers={computed.dividers}
           onResize={(splitId, ratio) => commitLayout(resizeSplit(layout, splitId, ratio))}
         />
+        {#if tabDrag?.target}
+          {@const r = zoneRect(tabDrag.target)}
+          <div
+            class="drop-highlight"
+            style:left="{r.x}px"
+            style:top="{r.y}px"
+            style:width="{r.w}px"
+            style:height="{r.h}px"
+          ></div>
+        {/if}
       </div>
     </main>
 
@@ -856,6 +978,9 @@
       </aside>
     {/if}
   </div>
+  {#if tabDrag}
+    <div class="drag-label" style:left="{tabDrag.x + 12}px" style:top="{tabDrag.y + 12}px">{tabDrag.label}</div>
+  {/if}
 </div>
 
 <style>
@@ -993,6 +1118,37 @@
   .pane-bar-slot,
   .viewer-slot {
     position: absolute;
+  }
+
+  /* Above the terminals, viewers and split dividers (z-index 3). */
+  .drop-highlight {
+    position: absolute;
+    z-index: 4;
+    pointer-events: none;
+    background: var(--accent-subtle, rgba(148, 72, 248, 0.25));
+    border: 2px solid var(--accent-primary, #9448f8);
+    border-radius: 4px;
+  }
+
+  .drag-label {
+    position: fixed;
+    z-index: 100;
+    pointer-events: none;
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: #313244;
+    border: 1px solid var(--accent-primary, #9448f8);
+    color: #cdd6f4;
+    font-size: 12px;
+    white-space: nowrap;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  :global(body.tab-dragging),
+  :global(body.tab-dragging *) {
+    cursor: grabbing !important;
   }
 
   .empty-state {
