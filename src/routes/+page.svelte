@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from "svelte";
+  import { onMount, onDestroy, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { TerminalSession, type TerminalTab, type SystemInfo } from "$lib/terminal";
   import {
@@ -26,6 +26,19 @@
   import CommitDiffViewer from "$lib/components/CommitDiffViewer.svelte";
   import PaneTabBar, { paneBarItemId, type PaneBarItem } from "$lib/components/PaneTabBar.svelte";
   import { commitTabId, commitTabTitle, fileTabId, type FileTab } from "$lib/center-tab-logic";
+  import {
+    activateTab,
+    activeRef,
+    closeTab as closeLayoutTab,
+    computeRects,
+    createLayout,
+    panesOf,
+    placeTabs,
+    reconcileLayout,
+    type Layout,
+    type PaneTabRef,
+    type Rect,
+  } from "$lib/layout-logic";
 
   if (typeof window !== "undefined") {
     themeStore.init();
@@ -46,7 +59,7 @@
     if (!fileTabs.some((f) => f.id === id)) {
       fileTabs = [...fileTabs, { id, worktreePath: wt, path, mode, cached }];
     }
-    activeFileId = id;
+    activate(id);
   }
 
   function openCommitTab(oid: string, shortHash: string, subject: string) {
@@ -57,16 +70,16 @@
       const title = commitTabTitle(shortHash, subject);
       fileTabs = [...fileTabs, { id, worktreePath: wt, path: title, mode: "commit", cached: false, oid, title }];
     }
-    activeFileId = id;
+    activate(id);
   }
 
-  function closeFileTab(id: string, event?: Event) {
-    event?.stopPropagation();
+  function closeFileTab(id: string) {
+    const wasActive = activeFileId === id;
     fileTabs = fileTabs.filter((f) => f.id !== id);
-    if (activeFileId === id) {
-      activeFileId = "";
-      requestAnimationFrame(() => sessions.get(activeTabId)?.fit());
-    }
+    let next = closeLayoutTab(layout, id);
+    // As before: closing the active read-only tab returns to the terminal underneath it.
+    if (wasActive && activeTabId) next = activateTab(next, activeTabId);
+    commitLayout(next);
   }
 
   let showLeft = $state(true);
@@ -107,7 +120,12 @@
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   }
-  let centerElement = $state<HTMLElement | null>(null);
+  let centerContentEl = $state<HTMLElement | null>(null);
+  let centerBounds = $state.raw<Rect>({ x: 0, y: 0, w: 0, h: 0 });
+
+  function setCenterSize(w: number, h: number) {
+    if (w !== centerBounds.w || h !== centerBounds.h) centerBounds = { x: 0, y: 0, w, h };
+  }
 
   let systemInfo = $state<SystemInfo | null>(null);
   let tabs = $state<TerminalTab[]>([]);
@@ -123,20 +141,99 @@
       : tabs
   );
 
+  /** Height of a pane's tab bar (the former central header). */
+  const BAR_HEIGHT = 38;
+
+  // One pane layout per worktree path ("" with no selection), in memory only. `$state.raw` keeps
+  // object identity, so the layout functions' "same object when unchanged" contract holds.
+  let layouts = $state.raw<Record<string, Layout>>({});
+  let layoutKey = $derived(projectStore.selectedWorktreePath ?? "");
+  let validRefs = $derived<PaneTabRef[]>([
+    ...visibleTabs.map((t): PaneTabRef => ({ kind: "terminal", id: t.id })),
+    ...visibleFileTabs.map((f): PaneTabRef => ({ kind: "file", id: f.id })),
+  ]);
+  let layout = $derived(layouts[layoutKey] ?? createLayout(validRefs));
+
+  /** Stores `next` as the current worktree's layout; no write when nothing changed (no effect loops). */
+  function commitLayout(next: Layout) {
+    if (layouts[layoutKey] !== next) layouts = { ...layouts, [layoutKey]: next };
+  }
+
+  /** Activates a tab that may have been created in this same tick (before the reconcile effect ran). */
+  function activate(id: string) {
+    commitLayout(activateTab(reconcileLayout(layout, validRefs), id));
+  }
+
   $effect(() => {
     if (!isLoaded) return;
-    if (visibleTabs.some((t) => t.id === activeTabId)) return;
-    const next = visibleTabs[visibleTabs.length - 1]?.id ?? "";
-    activeTabId = next;
-    persistLayoutState();
-    if (next) {
-      requestAnimationFrame(() => {
-        const s = sessions.get(next);
-        s?.fit();
-        s?.terminal.focus();
-      });
+    commitLayout(reconcileLayout(layout, validRefs));
+  });
+
+  // activeTabId / activeFileId mirror the focused pane's active tab. With a read-only tab active,
+  // activeTabId keeps the terminal underneath it (as before), so persistence and the sidebar work.
+  $effect(() => {
+    const ref = activeRef(layout);
+    if (ref?.kind === "file") {
+      activeFileId = ref.id;
+      const current = untrack(() => activeTabId);
+      if (!visibleTabs.some((t) => t.id === current)) activeTabId = visibleTabs.at(-1)?.id ?? "";
+    } else {
+      activeFileId = "";
+      activeTabId = ref?.kind === "terminal" ? ref.id : "";
     }
   });
+
+  $effect(() => {
+    void activeTabId;
+    untrack(() => void persistLayoutState());
+  });
+
+  type PaneView = {
+    paneId: string;
+    rect: Rect;
+    focused: boolean;
+    items: PaneBarItem[];
+    activeIndex: number;
+    viewer: { file: FileTab; rect: Rect } | null;
+  };
+
+  let paneRects = $derived(computeRects(layout, centerBounds).panes);
+  let placements = $derived(placeTabs(layout, paneRects, BAR_HEIGHT));
+
+  function barItemFor(ref: PaneTabRef): PaneBarItem | null {
+    if (ref.kind === "terminal") {
+      const tab = tabs.find((t) => t.id === ref.id);
+      return tab ? { kind: "terminal", tab } : null;
+    }
+    if (ref.kind === "file") {
+      const file = fileTabs.find((f) => f.id === ref.id);
+      return file ? { kind: "file", file } : null;
+    }
+    return { kind: "ephemeral", id: ref.id, title: "shell" };
+  }
+
+  let paneViews = $derived.by((): PaneView[] => {
+    const byId = new Map(panesOf(layout.root).map((p) => [p.id, p]));
+    return paneRects.flatMap(({ paneId, rect }) => {
+      const pane = byId.get(paneId);
+      if (!pane) return [];
+      const items: PaneBarItem[] = [];
+      let activeIndex = -1;
+      pane.tabs.forEach((ref, i) => {
+        const item = barItemFor(ref);
+        if (!item) return;
+        if (i === pane.activeIndex) activeIndex = items.length;
+        items.push(item);
+      });
+      const active = activeIndex >= 0 ? items[activeIndex] : null;
+      const body = active ? placements.get(paneBarItemId(active))?.rect : undefined;
+      const viewer = active?.kind === "file" && body ? { file: active.file, rect: body } : null;
+      return [{ paneId, rect, focused: paneId === layout.focusedPaneId, items, activeIndex, viewer }];
+    });
+  });
+  // Read-only viewers mount only while they are a pane's active tab; keyed by tab id so a layout
+  // change moves them without remounting.
+  let viewers = $derived(paneViews.flatMap((v) => (v.viewer ? [v.viewer] : [])));
 
   // M1 Acceptance Checklist State
   let checklist = $state({
@@ -229,15 +326,10 @@
 
     sessions.set(id, session);
     tabs = [...tabs, newTab];
-    activeTabId = id;
+    activate(id);
 
     await persistTabsState();
     await persistLayoutState();
-
-    // Trigger fit after DOM update
-    requestAnimationFrame(() => {
-      session.fit();
-    });
   }
 
   function selectedWorktreeContext() {
@@ -288,8 +380,7 @@
     selectTab(tabId);
   }
 
-  async function closeTab(id: string, event?: Event) {
-    if (event) event.stopPropagation();
+  async function closeTab(id: string) {
     const session = sessions.get(id);
     if (session) {
       await session.destroy();
@@ -297,13 +388,8 @@
     }
     await snapshotDeleteMany([id]);
 
-    const remaining = tabs.filter((t) => t.id !== id);
-    tabs = remaining;
-
-    if (activeTabId === id) {
-      // The effect on visibleTabs picks the next tab of the selected worktree.
-      activeTabId = "";
-    }
+    tabs = tabs.filter((t) => t.id !== id);
+    commitLayout(closeLayoutTab(layout, id));
 
     await deleteTab(id).catch(console.error);
     await persistTabsState();
@@ -349,10 +435,9 @@
     }
   }
 
+  /** Activates a terminal tab and gives it keyboard focus (also when it already was active). */
   function selectTab(id: string) {
-    activeFileId = "";
-    activeTabId = id;
-    persistLayoutState();
+    activate(id);
     requestAnimationFrame(() => {
       const currentSession = sessions.get(id);
       currentSession?.fit();
@@ -360,20 +445,10 @@
     });
   }
 
-  let barItems = $derived<PaneBarItem[]>([
-    ...visibleTabs.map((tab): PaneBarItem => ({ kind: "terminal", tab })),
-    ...visibleFileTabs.map((file): PaneBarItem => ({ kind: "file", file })),
-  ]);
-  let barActiveIndex = $derived(
-    barItems.findIndex((item) =>
-      activeFile ? paneBarItemId(item) === activeFile.id : item.kind === "terminal" && item.tab.id === activeTabId
-    )
-  );
-
-  function selectBarItem(index: number) {
-    const item = barItems[index];
-    if (item?.kind === "terminal") selectTab(item.tab.id);
-    else if (item?.kind === "file") activeFileId = item.file.id;
+  function selectBarItem(item: PaneBarItem | undefined) {
+    if (!item) return;
+    if (item.kind === "terminal") selectTab(item.tab.id);
+    else activate(paneBarItemId(item));
   }
 
   function closeBarItem(item: PaneBarItem) {
@@ -465,11 +540,8 @@
           }
 
           tabs = restoredTabs;
-          if (state.layout.active_tab_id && sessions.has(state.layout.active_tab_id)) {
-            activeTabId = state.layout.active_tab_id;
-          } else {
-            activeTabId = restoredTabs[0]?.id || "";
-          }
+          const persisted = state.layout.active_tab_id;
+          activate(persisted && sessions.has(persisted) ? persisted : (restoredTabs[0]?.id ?? ""));
           dbStatus = `Restored ${tabs.length} tabs from SQLite`;
         } else {
           // First time launch: create default tab
@@ -488,15 +560,14 @@
       }
     })();
 
-    // Setup ResizeObserver for center terminal area
-    if (centerElement) {
-      resizeObserver = new ResizeObserver(() => {
-        if (activeTabId) {
-          const currentSession = sessions.get(activeTabId);
-          currentSession?.scheduleFit();
-        }
+    // Pane rectangles follow the central area; each visible TerminalView refits when its rect changes.
+    if (centerContentEl) {
+      const el = centerContentEl;
+      setCenterSize(el.clientWidth, el.clientHeight);
+      resizeObserver = new ResizeObserver(([entry]) => {
+        setCenterSize(entry.contentRect.width, entry.contentRect.height);
       });
-      resizeObserver.observe(centerElement);
+      resizeObserver.observe(el);
     }
 
     return () => {
@@ -585,53 +656,69 @@
       <div class="resizer" onpointerdown={(e) => startResize("left", e)}></div>
     {/if}
 
-    <main class="panel center-panel" bind:this={centerElement}>
-      <PaneTabBar
-        items={barItems}
-        activeIndex={barActiveIndex}
-        focused={true}
-        onSelect={selectBarItem}
-        onClose={closeBarItem}
-        onNewTerminal={newTerminalInSelection}
-        onStartShell={startShellOnTab}
-        onRestart={restartTab}
-      />
-
-      <div class="panel-content center-content">
-        {#if visibleTabs.length === 0 && !activeFile}
-          <div class="empty-state">
-            <p>No terminals in this worktree.</p>
-            <button class="action-btn primary" onclick={newTerminalInSelection}>
-              + Open Terminal
-            </button>
+    <main class="panel center-panel">
+      <div class="panel-content center-content" bind:this={centerContentEl}>
+        {#each paneViews as view (view.paneId)}
+          <div
+            class="pane-bar-slot"
+            style:left="{view.rect.x}px"
+            style:top="{view.rect.y}px"
+            style:width="{view.rect.w}px"
+            style:height="{BAR_HEIGHT}px"
+          >
+            <PaneTabBar
+              items={view.items}
+              activeIndex={view.activeIndex}
+              focused={view.focused}
+              onSelect={(i) => selectBarItem(view.items[i])}
+              onClose={closeBarItem}
+              onNewTerminal={newTerminalInSelection}
+              onStartShell={startShellOnTab}
+              onRestart={restartTab}
+            />
           </div>
-        {/if}
-        {#each tabs as tab (tab.id)}
-          {@const session = sessions.get(tab.id)}
-          {#if session}
-            <TerminalView {session} isActive={activeTabId === tab.id && !activeFile} />
+          {#if view.items.length === 0}
+            <div
+              class="empty-state"
+              style:left="{view.rect.x}px"
+              style:top="{view.rect.y + BAR_HEIGHT}px"
+              style:width="{view.rect.w}px"
+              style:height="{Math.max(0, view.rect.h - BAR_HEIGHT)}px"
+            >
+              <p>No terminals in this worktree.</p>
+              <button class="action-btn primary" onclick={newTerminalInSelection}>
+                + Open Terminal
+              </button>
+            </div>
           {/if}
         {/each}
-        {#if activeFile}
-          <div class="file-overlay">
-            {#key activeFile.id}
-              {#if activeFile.mode === "commit" && activeFile.oid}
-                <CommitDiffViewer
-                  worktreePath={activeFile.worktreePath}
-                  oid={activeFile.oid}
-                  title={activeFile.title ?? activeFile.oid}
-                />
-              {:else if activeFile.mode !== "commit"}
-                <FileViewer
-                  worktreePath={activeFile.worktreePath}
-                  path={activeFile.path}
-                  mode={activeFile.mode}
-                  cached={activeFile.cached}
-                />
-              {/if}
-            {/key}
+        {#each tabs as tab (tab.id)}
+          {@const session = sessions.get(tab.id)}
+          {@const placement = placements.get(tab.id)}
+          {#if session}
+            <TerminalView
+              {session}
+              isActive={placement?.active ?? false}
+              focused={placement?.focused ?? false}
+              rect={placement?.rect ?? null}
+            />
+          {/if}
+        {/each}
+        {#each viewers as { file, rect } (file.id)}
+          <div
+            class="viewer-slot"
+            style:left="{rect.x}px"
+            style:top="{rect.y}px"
+            style:width="{rect.w}px"
+            style:height="{rect.h}px"
+          >
+            {#if file.mode === "commit" && file.oid}
+              <CommitDiffViewer worktreePath={file.worktreePath} oid={file.oid} title={file.title ?? file.oid} />
+            {:else if file.mode !== "commit"}
+              <FileViewer worktreePath={file.worktreePath} path={file.path} mode={file.mode} cached={file.cached} />
+            {/if}
           </div>
-        {/if}
+        {/each}
       </div>
     </main>
 
@@ -781,18 +868,17 @@
     overflow: hidden;
   }
 
-  .file-overlay {
+  .pane-bar-slot,
+  .viewer-slot {
     position: absolute;
-    inset: 0;
-    z-index: 3;
   }
 
   .empty-state {
+    position: absolute;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    height: 100%;
     color: #6c7086;
     gap: 12px;
   }

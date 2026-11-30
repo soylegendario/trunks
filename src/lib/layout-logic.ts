@@ -57,7 +57,7 @@ export function createLayout(tabs: PaneTabRef[], activeId?: string): Layout {
   return { root: pane, focusedPaneId: pane.id, seq: 1 };
 }
 
-function panesOf(node: LayoutNode): Pane[] {
+export function panesOf(node: LayoutNode): Pane[] {
   return node.type === "pane" ? [node] : [...panesOf(node.a), ...panesOf(node.b)];
 }
 
