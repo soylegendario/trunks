@@ -36,6 +36,10 @@ Run with `npm run tauri dev`. Not yet performed (agents cannot run the Tauri GUI
 - [ ] The highlight is also visible above the 4 px dividers, and releasing over a divider gap simply cancels the drop.
 - [ ] Dragging the only tab of the only pane does nothing.
 - [ ] Sidebar click on a terminal in a non-focused pane focuses that pane; opening a file puts it in the focused pane.
+- [ ] Dropping a tab on another pane's tab bar joins that pane (no top split).
+- [ ] `+` in an unfocused pane's bar opens the new terminal in THAT pane.
+- [ ] With no worktree selected and ephemerals open in other worktrees, no stray "shell" tabs appear.
+- [ ] Rapid split then immediate × (or closing the parent) leaves no orphan shell (`ps`).
 
 ## Task 7: quit
 
