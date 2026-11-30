@@ -309,6 +309,11 @@ export function hitTestDropZone(rect: Rect, p: { x: number; y: number }): DropZo
   return best[0];
 }
 
+/** Drop zone over a whole pane: its tab bar (top `barHeight` px) always joins the pane. */
+export function paneDropZone(rect: Rect, p: { x: number; y: number }, barHeight: number): DropZone {
+  return p.y < rect.y + barHeight ? "center" : hitTestDropZone(rect, p);
+}
+
 export function addEphemeral(
   layout: Layout,
   fromTabId: string,

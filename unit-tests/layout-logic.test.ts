@@ -8,6 +8,7 @@ import {
   dropTab,
   focusPane,
   hitTestDropZone,
+  paneDropZone,
   reconcileLayout,
   MIN_RATIO,
   computeRects,
@@ -428,4 +429,17 @@ test("hitTestDropZone honours the rect origin", () => {
   assert.equal(hitTestDropZone(r, { x: 310, y: 400 }), "left");
   assert.equal(hitTestDropZone(r, { x: 500, y: 590 }), "bottom");
   assert.equal(hitTestDropZone(r, { x: 500, y: 400 }), "center");
+});
+
+test("paneDropZone joins the pane when the point is on its tab bar", () => {
+  const r = { x: 0, y: 100, w: 1000, h: 600 };
+  assert.equal(paneDropZone(r, { x: 500, y: 110 }, 38), "center");
+  assert.equal(paneDropZone(r, { x: 5, y: 137 }, 38), "center");
+});
+
+test("paneDropZone below the bar uses the full-rect hit test", () => {
+  const r = { x: 0, y: 100, w: 1000, h: 600 };
+  assert.equal(paneDropZone(r, { x: 500, y: 138 }, 38), "top");
+  assert.equal(paneDropZone(r, { x: 500, y: 400 }, 38), "center");
+  assert.equal(paneDropZone(r, { x: 990, y: 400 }, 38), "right");
 });

@@ -38,7 +38,7 @@
     ephemeralId,
     findPane,
     focusPane,
-    hitTestDropZone,
+    paneDropZone,
     panesOf,
     placeTabs,
     resizeSplit,
@@ -177,7 +177,10 @@
     // and never adds them to a layout.
     ...[...ephemerals].map(([id, e]): PaneTabRef => ({ kind: "ephemeral", id, parentId: e.parentId })),
   ]);
-  let layout = $derived(layouts[layoutKey] ?? createLayout(validRefs));
+  // Ephemerals never seed a fresh layout: they only enter one through a split (addEphemeral).
+  let layout = $derived(
+    layouts[layoutKey] ?? createLayout(validRefs.filter((r) => r.kind !== "ephemeral"))
+  );
 
   /** Stores `next` as the current worktree's layout; no write when nothing changed (no effect loops). */
   function commitLayout(next: Layout) {
@@ -575,7 +578,10 @@
     if (tabDrag.key !== layoutKey || !findPane(layout, tabDrag.refId)) untrack(() => cancelTabDrag?.());
   });
 
-  /** The pane and zone under a client point, in `.center-content` coordinates; null outside every pane. */
+  /**
+   * The pane and zone under a client point, in `.center-content` coordinates; null outside every pane.
+   * A pane's tab bar always joins it (VS Code / Zed); its body uses the edge/centre hit test.
+   */
   function dropTargetAt(clientX: number, clientY: number): DropTarget | null {
     if (!centerContentEl) return null;
     const origin = centerContentEl.getBoundingClientRect();
@@ -583,7 +589,7 @@
     const hit = paneRects.find(
       ({ rect }) => p.x >= rect.x && p.x < rect.x + rect.w && p.y >= rect.y && p.y < rect.y + rect.h
     );
-    return hit ? { paneId: hit.paneId, zone: hitTestDropZone(hit.rect, p), rect: hit.rect } : null;
+    return hit ? { paneId: hit.paneId, zone: paneDropZone(hit.rect, p, BAR_HEIGHT), rect: hit.rect } : null;
   }
 
   /** The highlighted area for a zone: the half an edge drop would create, or the whole pane. */
@@ -891,8 +897,12 @@
     <main class="panel center-panel">
       <div class="panel-content center-content" bind:this={centerContentEl}>
         {#each paneViews as view (view.paneId)}
+          <!-- A press anywhere in a bar focuses its pane, so "+", Start/Restart act on that pane.
+               Read at event time; focusPane is a no-op when it is already focused. -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div
             class="pane-bar-slot"
+            onpointerdown={() => commitLayout(focusPane(layout, view.paneId))}
             style:left="{view.rect.x}px"
             style:top="{view.rect.y}px"
             style:width="{view.rect.w}px"
@@ -1135,6 +1145,11 @@
   .pane-bar-slot,
   .viewer-slot {
     position: absolute;
+  }
+
+  /* A narrow pane must not spill its split buttons into the neighbouring bar. */
+  .pane-bar-slot {
+    overflow: hidden;
   }
 
   /* Above the terminals, viewers and split dividers (z-index 3). */
