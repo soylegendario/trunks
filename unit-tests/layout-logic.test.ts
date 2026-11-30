@@ -351,3 +351,20 @@ test("pane and split ids stay unique after several operations", () => {
   assert.equal(new Set(all).size, all.length);
   assert.ok(all.includes(l.focusedPaneId));
 });
+
+test("dropTab center of the last, active tab onto its focused own pane returns the same object", () => {
+  const l: Layout = { root: pane("p1", ["a", "b"], 1), focusedPaneId: "p1", seq: 1 };
+  assert.strictEqual(dropTab(l, t("b"), "p1", "center"), l);
+});
+
+test("dropTab center of the last tab onto its own pane activates it and focuses the pane when needed", () => {
+  const l: Layout = {
+    root: sp("s1", "row", pane("p1", ["a", "b"], 0), pane("p2", ["c"])),
+    focusedPaneId: "p2",
+    seq: 3,
+  };
+  const r = dropTab(l, t("b"), "p1", "center");
+  assert.equal(r.focusedPaneId, "p1");
+  assert.equal(((r.root as Split).a as Pane).activeIndex, 1);
+  assert.deepEqual(((r.root as Split).a as Pane).tabs.map((x) => x.id), ["a", "b"]);
+});

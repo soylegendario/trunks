@@ -259,6 +259,7 @@ export function dropTab(
   const target = panesOf(layout.root).find((p) => p.id === targetPaneId);
   if (!target) return layout;
   if (target.tabs.length === 1 && target.tabs[0].id === tab.id) return layout;
+  if (zone === "center" && target.tabs.at(-1)?.id === tab.id) return activateTab(layout, tab.id);
   const removed = removeTabAndCollapse(layout, tab.id);
   if (zone === "center") {
     const root = mapPane(removed.root, targetPaneId, (p) => ({
