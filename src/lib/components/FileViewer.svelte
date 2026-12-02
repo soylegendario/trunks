@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { gitGetDiff, gitReadFile } from "$lib/git";
   import DiffViewer from "./DiffViewer.svelte";
+  import PierreCodeSurface from "./PierreCodeSurface.svelte";
   import { isMarkdownPath, renderMarkdown } from "$lib/markdown-logic";
 
   let {
@@ -56,8 +57,6 @@
     return () => clearInterval(timer);
   });
 
-  let lines = $derived(content.split("\n"));
-
   let view = $state<"preview" | "code" | "split">("preview");
   let isMd = $derived(mode === "file" && isMarkdownPath(path));
   let html = $derived(isMd && view !== "code" ? renderMarkdown(content) : "");
@@ -102,8 +101,7 @@
     {/if}
   {:else if isMd && view === "split"}
     <div class="split">
-      <pre class="code">{#each lines as l, i}<span class="ln">{i + 1}</span><span class="tx">{l || " "}</span>
-{/each}</pre>
+      <div class="code"><PierreCodeSurface file={{ name: path, contents: content }} /></div>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="md" onclick={onMdClick}>{@html html}</div>
     </div>
@@ -111,8 +109,7 @@
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="md" onclick={onMdClick}>{@html html}</div>
   {:else}
-    <pre class="code">{#each lines as l, i}<span class="ln">{i + 1}</span><span class="tx">{l || " "}</span>
-{/each}</pre>
+    <PierreCodeSurface file={{ name: path, contents: content }} />
   {/if}
 </div>
 
@@ -162,26 +159,7 @@
   .md :global(th), .md :global(td) { border: 1px solid #30363d; padding: 4px 8px; }
   .md :global(img) { max-width: 100%; }
   .md :global(hr) { border: none; border-top: 1px solid #30363d; }
-  .code {
-    flex: 1;
-    min-height: 0;
-    margin: 0;
-    overflow: auto;
-    font-family: "SF Mono", Menlo, Consolas, monospace;
-    font-size: 12px;
-    line-height: 1.5;
-    color: #c9d1d9;
-    padding: 6px 0;
-  }
-  .ln {
-    display: inline-block;
-    width: 48px;
-    padding-right: 12px;
-    text-align: right;
-    color: #6e7681;
-    user-select: none;
-  }
-  .tx { white-space: pre; }
+  .code { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
   .hint { padding: 10px 12px; font-size: 12px; color: #8b949e; }
   .err { padding: 10px 12px; font-size: 12px; color: #ffa198; }
 </style>

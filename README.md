@@ -16,7 +16,8 @@ Trunks is built for developers who live in the terminal and frequently juggle mu
 - 🛡️ **Crash Resilience & Zero Ghost Shells**: Workspace layout and tab metadata persist transactionally in SQLite in Write-Ahead Logging (WAL) mode. When reopened after a reboot or crash, tabs restore gracefully labeled `[restored]`—preventing runaway background processes.
 - 🔍 **Integrated Read-Only Inspector**:
   - Live Git status with collapsible directory trees (staged, modified, and untracked changes).
-  - Syntax-highlighted unified diff viewer powered by Pierre; worktree and commit diffs remain read-only.
+  - Syntax-highlighted unified diff and file viewers powered by Pierre; worktree and commit diffs and file tabs remain read-only.
+  - Markdown files retain their Código, Vista previa, and split modes.
   - Lazy file tree browser for quick directory navigation.
   - Open files and diffs side-by-side with terminals in central read-only tabs.
   - Per-worktree commit history tab (grouping, base selection, pagination) with first-parent commit diffs as read-only tabs.
@@ -182,6 +183,10 @@ This project is developed asynchronously and collaboratively across human develo
 ## Changelog
 
 Trunks has no versioned releases yet, so entries are grouped by date (newest first).
+
+### 2026-12-02
+
+- **Syntax-highlighted read-only file inspection.** File tabs now use Pierre for source highlighting while retaining the existing Markdown code, preview, and split modes. No file editing or write API was added.
 
 ### 2026-12-01
 

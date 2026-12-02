@@ -2,26 +2,33 @@
   import { onMount } from "svelte";
   import type { WorkerPoolManager } from "@pierre/diffs/worker";
 
-  let { diff }: { diff: string } = $props();
+  let {
+    diff,
+    file,
+  }: {
+    diff?: string;
+    file?: { name: string; contents: string };
+  } = $props();
 
   let host: HTMLDivElement;
   let ready = $state(false);
-  let fallbackPatch = $state<string | null>(null);
+  let fallbackText = $state<string | null>(null);
   let FileDiffClass: typeof import("@pierre/diffs").FileDiff | undefined;
+  let FileClass: typeof import("@pierre/diffs").File | undefined;
   let parsePatch: typeof import("$lib/pierre-diff-logic").parseUnifiedPatch | undefined;
   let workerPool: WorkerPoolManager | undefined;
   let releaseWorkerPool: (() => void) | undefined;
-  let instances: Array<{ cleanUp: () => void }> = [];
+  let instances: Array<{ cleanUp: (recycle?: boolean) => void }> = [];
 
-  function clearRenderedDiffs() {
+  function clearRenderedSurface() {
     for (const instance of instances) instance.cleanUp();
     instances = [];
     host?.replaceChildren();
   }
 
   function renderPatch(patch: string) {
-    clearRenderedDiffs();
-    fallbackPatch = null;
+    clearRenderedSurface();
+    fallbackText = null;
 
     if (!patch) return;
 
@@ -29,14 +36,14 @@
     const parse = parsePatch;
     const pool = workerPool;
     if (!Diff || !parse || !pool) {
-      fallbackPatch = patch;
+      fallbackText = patch;
       return;
     }
 
     try {
       const fileDiffs = parse(patch);
       if (fileDiffs.length === 0) {
-        fallbackPatch = patch;
+        fallbackText = patch;
         return;
       }
 
@@ -57,8 +64,40 @@
       }
     } catch (error) {
       console.error("Failed to render Git patch with Pierre:", error);
-      clearRenderedDiffs();
-      fallbackPatch = patch;
+      clearRenderedSurface();
+      fallbackText = patch;
+    }
+  }
+
+  function renderFile(fileContents: { name: string; contents: string }) {
+    clearRenderedSurface();
+    fallbackText = null;
+
+    const File = FileClass;
+    const pool = workerPool;
+    if (!File || !pool) {
+      fallbackText = fileContents.contents;
+      return;
+    }
+
+    try {
+      const container = document.createElement("div");
+      container.className = "file-surface";
+      host.appendChild(container);
+
+      const instance = new File(
+        {
+          theme: "trunks-diff",
+          disableFileHeader: true,
+        },
+        pool
+      );
+      instances.push(instance);
+      instance.render({ file: fileContents, containerWrapper: container });
+    } catch (error) {
+      console.error("Failed to render file with Pierre:", error);
+      clearRenderedSurface();
+      fallbackText = fileContents.contents;
     }
   }
 
@@ -73,6 +112,7 @@
       .then(([diffs, parser, worker]) => {
         if (!active) return;
         FileDiffClass = diffs.FileDiff;
+        FileClass = diffs.File;
         parsePatch = parser.parseUnifiedPatch;
         const lease = worker.acquirePierreDiffWorkerPool();
         workerPool = lease.pool;
@@ -87,25 +127,35 @@
     return () => {
       active = false;
       ready = false;
-      clearRenderedDiffs();
+      clearRenderedSurface();
       releaseWorkerPool?.();
       releaseWorkerPool = undefined;
       workerPool = undefined;
       FileDiffClass = undefined;
+      FileClass = undefined;
       parsePatch = undefined;
     };
   });
 
   $effect(() => {
-    const patch = diff;
-    if (ready) renderPatch(patch);
+    const currentDiff = diff;
+    const currentFile = file;
+    if (!ready) return;
+    if (currentFile) {
+      renderFile(currentFile);
+    } else if (currentDiff !== undefined) {
+      renderPatch(currentDiff);
+    } else {
+      clearRenderedSurface();
+      fallbackText = null;
+    }
   });
 </script>
 
 <div class="diff">
   <div class="surface" bind:this={host}></div>
-  {#if fallbackPatch !== null}
-    <pre class="fallback">{fallbackPatch}</pre>
+  {#if fallbackText !== null}
+    <pre class="fallback">{fallbackText}</pre>
   {/if}
 </div>
 
@@ -124,9 +174,12 @@
     --diffs-token-function: var(--accent-primary, #d2a8ff);
     user-select: text;
   }
-  .surface { min-height: 0; }
+  .surface { flex: 1; min-height: 0; }
   :global(.file-diff) { min-width: 0; }
+  :global(.file-surface) { min-width: 0; }
   .fallback {
+    flex: 1;
+    min-height: 0;
     margin: 0;
     min-width: max-content;
     overflow: auto;

@@ -12,7 +12,7 @@ The product owner selected the target of an optional, lightweight editor, a shar
 
 - `src/lib/components/DiffViewer.svelte` renders Git's unified patch through `PierreCodeSurface.svelte`, using `parsePatchFiles` and vanilla `FileDiff`; all worktree diffs remain read-only and use the existing Git API.
 - `src/lib/components/CommitDiffViewer.svelte` loads a commit diff once and preserves its loading, error, and `truncated` states.
-- `src/lib/components/FileViewer.svelte` reads through `gitReadFile`, polls for updates every 2.5 seconds, and provides code, preview, and split modes for Markdown.
+- `src/lib/components/FileViewer.svelte` reads through `gitReadFile`, polls for updates every 2.5 seconds, and uses the shared Pierre surface for source rendering; Markdown retains code, preview, and split modes.
 - `src-tauri/src/git.rs::git_read_file` bounds file size, rejects detected binary data, and validates paths. Its current lossy UTF-8 decoding means returned text cannot be presumed safe to write back as the original bytes.
 - `src/routes/+page.svelte` mounts the central viewer for the active tab. Local component state alone therefore cannot retain a draft when a viewer is unmounted by tab navigation.
 - `src/lib/git.ts` wraps Tauri invocations; `src-tauri/src/lib.rs` registers native commands. Existing theme conventions are in `theme.svelte.ts` and `theme-logic.ts`.
@@ -59,7 +59,7 @@ Provide an explicit Save action and a clear dirty indicator. A failed or conflic
 
 ## Architecture
 
-The shared Svelte adapter, `PierreCodeSurface.svelte`, mounts, updates, themes, and disposes Pierre's DOM-based surface. For patches, it uses the vanilla JavaScript API: parse the existing unified patch with `parsePatchFiles` and render the resulting file metadata with `FileDiff`. `PatchDiff` is the React component API and is not used by this Svelte integration. The first read-only delivery migrates `DiffViewer.svelte`; `CommitDiffViewer.svelte` continues to use it and retains its own loading/error/truncated states. In a later read-only phase, the adapter may use vanilla `File` for file contents, and `FileViewer.svelte` can delegate rendering while keeping its current data-loading semantics.
+The shared Svelte adapter, `PierreCodeSurface.svelte`, mounts, updates, themes, and disposes Pierre's DOM-based surface. For patches, it uses the vanilla JavaScript API: parse the existing unified patch with `parsePatchFiles` and render the resulting file metadata with `FileDiff`. `PatchDiff` is the React component API and is not used by this Svelte integration. The first read-only delivery migrated `DiffViewer.svelte`; `CommitDiffViewer.svelte` continues to use it and retains its own loading/error/truncated states. The second read-only delivery uses vanilla `File` for file contents, and `FileViewer.svelte` delegates source rendering while keeping its current data-loading semantics and Markdown modes.
 
 Pierre's custom CSS-variable theme reads Trunks' `--accent-primary` so syntax accents follow the selected color theme. The current app uses a dark surface for every accent variant, so the renderer fixes its syntax theme to a dark palette.
 

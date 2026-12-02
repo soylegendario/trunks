@@ -4,7 +4,7 @@
 
 **Goal:** Evolve Trunks' read-only diff and file inspection into a shared `@pierre/diffs` surface, then—only after the product-scope gate—an optional lightweight editor for existing text files.
 
-**Architecture:** A shared Svelte adapter (for example, `PierreCodeSurface.svelte`) parses unified Git patches with `parsePatchFiles` and renders their metadata through the vanilla `FileDiff` API; it can later use `File` for worktree files. Diff tabs remain read-only; editing is available only in file tabs. Rust remains the sole write boundary, with optimistic revision checks. Draft state lives in the page/tab state so it survives viewer unmounts while the application is open.
+**Architecture:** The shared Svelte adapter (`PierreCodeSurface.svelte`) parses unified Git patches with `parsePatchFiles` and renders their metadata through vanilla `FileDiff`; it also renders worktree file contents through vanilla `File`. Diff tabs and file tabs remain read-only in the delivered phases. Any future editing is available only in file tabs, with Rust as the sole write boundary and optimistic revision checks; draft state would live in page/tab state.
 
 **Tech Stack:** Svelte 5, TypeScript, `@pierre/diffs`, Tauri 2, Rust, Node test runner (`npm run test:unit`), Cargo tests.
 
@@ -58,10 +58,11 @@
 
 **Deliverable:** Supported text files use Pierre's `File` surface for read-only inspection; file tabs and Markdown preview remain behaviorally compatible. This task does not enable editing.
 
-- [ ] **Step 1: Extend the adapter for files.** Add a file-rendering mode with safe update/teardown behavior, theme alignment, and unsupported-content handling; keep edit APIs and controls disabled.
-- [ ] **Step 2: Integrate `FileViewer`.** Preserve the existing loading/error states, read-size limit, polling semantics, and Markdown `Código`, `Vista previa`, and split modes.
+- [x] **Step 1: Extend the adapter for files.** Add a file-rendering mode with safe update/teardown behavior, theme alignment, and unsupported-content handling; keep edit APIs and controls disabled.
+- [x] **Step 2: Integrate `FileViewer`.** Preserve the existing loading/error states, read-size limit, polling semantics, and Markdown `Código`, `Vista previa`, and split modes.
 - [ ] **Step 3: Validate.** Run `npm run check`, `npm run build`, and `npm run test:unit`. Manually verify common source files, Markdown modes, empty text, unsupported/binary content, and updates. Recheck Tauri worker packaging.
-- [ ] **Exit criteria:** File tabs gain the agreed syntax-highlighted read-only view, Markdown modes are unchanged, and no editor/write API is exposed.
+  - Automated checks passed: `npm run check` (0 warnings), `npm run build`, `npm run test:unit` (150 tests), and macOS `npm run tauri build -- --bundles app`; the worker remains 11,012 kB uncompressed and the `.app` bundle is 11.63 MiB. Manual GUI inspection of source files, Markdown modes, empty/error content, and polling updates remains pending.
+- [ ] **Exit criteria:** File tabs gain the agreed syntax-highlighted read-only view, Markdown modes are unchanged, and no editor/write API is exposed. Automated checks and Tauri packaging pass; close acceptance after the pending manual UI review.
 
 ---
 
