@@ -1,7 +1,7 @@
 # Terminal Workspace — Functional & Technical Specification
 
 **Version:** Draft 0.1  
-**Status:** Initial requirements; architecture remains subject to Milestone 0  
+**Status:** Initial requirements; limited file editing approved as staged follow-on scope (2026-12-02)
 **Related:** [Product Intent](intent.md), [Stack ADR](adr/0001-stack.md), [Milestone 0 spike](milestones/m0-terminal-workspace-spike.md)
 
 ## Scope and terminology
@@ -70,6 +70,7 @@ An abrupt termination must not lose previously committed workspace state. Very r
 - Browse the selected project/worktree without eagerly traversing the entire repository.
 - Open files read-only in the first inspection slice.
 - Handle large directories and inaccessible paths without freezing the terminal.
+- A later, explicitly staged editor may edit only existing, regular UTF-8 text files in the selected worktree; it must not create, rename, or delete files.
 
 ### FR-08 — Git status and diffs (P1)
 
@@ -83,6 +84,15 @@ An abrupt termination must not lose previously committed workspace state. Very r
 - Label saved output as historical and separate it from a new PTY session.
 - Enforce size/retention limits and provide a clear way to clear saved output.
 - Do not claim that replaying output restores the internal state of an old TUI or agent.
+
+### FR-10 — Limited file editing (P1 / staged follow-on)
+
+- Editing is available only in file tabs for existing, regular UTF-8 text files within the existing read-size limit; all worktree, staged, and commit diff views remain read-only.
+- Save is explicit and goes through the native Rust boundary. The UI supplies the revision from the original bytes; if the target differs at the final revision check, the command rejects the save as a conflict without overwriting the observed newer content. A filesystem write racing that last check is not a cross-process compare-and-swap guarantee.
+- The native operation revalidates worktree containment, path components and symlinks, file type, UTF-8 validity, and size before an atomic replacement. It preserves file permissions and never creates a target; ownership, ACLs, and extended attributes are not guaranteed to survive replacement.
+- Invalid UTF-8 replacement-decoded display content is never eligible for saving. The editor and in-memory draft lifecycle are delivered separately from the native API.
+- Drafts exist only in process memory and survive tab/worktree navigation and viewer unmounts, but not a forced close or restart. Warn before discarding a dirty file tab or normally closing the application; a stale revision is a visible conflict and never silently overwrites external changes.
+- This capability does not include LSP, advanced completion, refactoring, debugging, Git staging/commits, conflict resolution, or file creation/rename/delete.
 
 ## Non-functional requirements
 
@@ -106,6 +116,7 @@ Keep core workspace metadata local. Terminal output may contain secrets; if scro
 
 - **Workspace state:** durable project references, tabs, selection, and layout.
 - **Git service:** queries and explicit worktree operations through Git; no shadow Git database.
+- **File save boundary:** a narrowly scoped Rust command may replace an existing eligible worktree file after revalidating its path and expected content revision; the frontend never writes through browser or Node filesystem APIs.
 - **Terminal service:** PTY lifecycle, input/output, and resize; independent from tab identity.
 - **Terminal renderer:** emulates terminal behavior and keeps each live session mounted or otherwise attached while hidden.
 - **Inspection service:** bounded filesystem and Git status/diff reads.

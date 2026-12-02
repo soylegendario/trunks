@@ -86,7 +86,7 @@
       <CommitHistoryView {worktreePath} headOid={status ? status.head_oid : undefined} {onOpenCommit} />
     {:else}
       <div class="tree">
-        <FileTree {worktreePath} {refreshKey} {onOpenFile} />
+        <FileTree {worktreePath} statusEntries={status?.entries ?? []} {refreshKey} {onOpenFile} />
       </div>
     {/if}
   </div>

@@ -19,6 +19,14 @@
     snapshotReconcile,
   } from "$lib/snapshots";
   import { themeStore } from "$lib/theme.svelte";
+  import {
+    hasDirtyFileDrafts,
+    isFileDraftDirty,
+    removeFileDraft,
+    setFileDraft,
+    type FileDraft,
+    type FileDraftsByTab,
+  } from "$lib/file-draft-logic";
   import TerminalView from "$lib/TerminalView.svelte";
   import WorktreeList from "$lib/components/WorktreeList.svelte";
   import InspectorPanel from "$lib/components/InspectorPanel.svelte";
@@ -53,13 +61,18 @@
     themeStore.init();
   }
 
-  // Read-only file/diff tabs (not persisted across restarts).
+  // File/diff tabs and drafts remain in memory; drafts are keyed by stable file-tab identity.
   let fileTabs = $state<FileTab[]>([]);
+  let fileDrafts = $state<FileDraftsByTab>({});
   let activeFileId = $state("");
   let visibleFileTabs = $derived(
     fileTabs.filter((f) => f.worktreePath === projectStore.selectedWorktreePath)
   );
   let activeFile = $derived(visibleFileTabs.find((f) => f.id === activeFileId) ?? null);
+
+  function updateFileDraft(id: string, draft: FileDraft | null) {
+    fileDrafts = draft ? setFileDraft(fileDrafts, id, draft) : removeFileDraft(fileDrafts, id);
+  }
 
   function openFileTab(path: string, mode: "file" | "diff", cached: boolean) {
     const wt = projectStore.selectedWorktreePath;
@@ -83,12 +96,20 @@
   }
 
   function closeFileTab(id: string) {
+    const draft = fileDrafts[id];
+    const file = fileTabs.find((item) => item.id === id);
+    if (draft && isFileDraftDirty(draft)) {
+      const path = file?.path ?? "this file";
+      if (!window.confirm(`Descartar los cambios sin guardar de ${path}?`)) return;
+    }
+
     // Decided on the pane that holds the tab, not on the focused-pane mirror: closing a tab in an
     // unfocused pane must never activate or focus a tab in another pane.
     const holder = findPane(layout, id);
     const wasFocusedActive =
       !!holder && holder.id === layout.focusedPaneId && holder.tabs[holder.activeIndex]?.id === id;
     fileTabs = fileTabs.filter((f) => f.id !== id);
+    updateFileDraft(id, null);
     let next = closeLayoutTab(layout, id);
     // As before: closing the focused read-only tab returns to the terminal underneath it, but only
     // when that terminal sits in the same pane.
@@ -710,10 +731,23 @@
     themeStore.init();
     window.addEventListener("focus", handleWindowFocus);
 
-    // Flush snapshots before the window closes. The handler resolving lets Tauri close the window.
+    // Keep unsaved in-memory file drafts only when the user explicitly confirms discarding them.
     let unlistenClose: (() => void) | null = null;
+    let allowWindowClose = false;
     getCurrentWindow()
-      .onCloseRequested(async () => {
+      .onCloseRequested(async (event) => {
+        if (allowWindowClose) {
+          await flushSnapshots();
+          return;
+        }
+        if (hasDirtyFileDrafts(fileDrafts)) {
+          event.preventDefault();
+          if (!window.confirm("Hay cambios de archivos sin guardar. Cerrar y descartarlos?")) return;
+          allowWindowClose = true;
+          await flushSnapshots();
+          await getCurrentWindow().close();
+          return;
+        }
         await flushSnapshots();
       })
       .then((un) => (unlistenClose = un))
@@ -972,7 +1006,14 @@
             {#if file.mode === "commit" && file.oid}
               <CommitDiffViewer worktreePath={file.worktreePath} oid={file.oid} title={file.title ?? file.oid} />
             {:else if file.mode !== "commit"}
-              <FileViewer worktreePath={file.worktreePath} path={file.path} mode={file.mode} cached={file.cached} />
+              <FileViewer
+                worktreePath={file.worktreePath}
+                path={file.path}
+                mode={file.mode}
+                cached={file.cached}
+                draft={fileDrafts[file.id] ?? null}
+                onDraftChange={(draft) => updateFileDraft(file.id, draft)}
+              />
             {/if}
           </div>
         {/each}

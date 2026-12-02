@@ -58,14 +58,14 @@ The side panels can be hidden to give the terminal more room. Exact layout behav
 
 ## Non goals for the initial release
 
-- Code editor, language server, debugger, or IDE refactoring tools.
+- Language server, debugger, IDE refactoring tools, or a general-purpose code editor.
 - Built-in AI chat, agent orchestration, prompt management, or provider APIs.
 - Automatic resume of Claude Code, Codex, or another tool.
 - Keeping child processes alive after the application exits.
 - Required tmux/Zellij integration, a background daemon, plugin system, or marketplace.
 - Advanced WSL management.
 - Cloud synchronization or a proprietary version-control model.
-- File editing, Git staging, commits, or conflict resolution in the first inspection slice.
+- File editing, Git staging, commits, or conflict resolution in the first inspection slice. A narrowly scoped follow-on editor may explicitly save only existing UTF-8 worktree files from file tabs; diffs remain read-only, drafts stay in memory only, and creating, renaming, or deleting files is excluded.
 
 ## What success looks like
 
