@@ -129,7 +129,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
  
 ### 2. Managing Worktrees
 - Worktrees associated with the active repository appear listed in the sidebar with branch names and status badges (e.g., `primary`, `detached`, `locked`, `stale`).
-- Click **+ New Worktree** to checkout an existing branch or create a new branch in a dedicated directory.
+- Click **+ New Worktree** to checkout an existing branch or create a new branch in a dedicated directory. Use **Fetch remotes** in either the existing-branch selector or the Commit History base selector to update remote branches before choosing one.
 - Click the **Trash** icon to remove a worktree. Trunks prevents accidental deletion: dirty worktrees with uncommitted files require explicit force confirmation.
  
 ### 3. Running Terminals
@@ -190,6 +190,7 @@ Trunks has no versioned releases yet, so entries are grouped by date (newest fir
 
 - **File tree status indicators.** Folders use neutral text and small open/closed folder icons; files show compact Git badges for untracked, added, modified, and conflicted states.
 - **Lightweight file-tab editor.** Existing eligible UTF-8 worktree files can be edited in Pierre and explicitly saved with external-change conflict detection. Drafts survive tab and worktree navigation while Trunks is open, but are not recovered after a crash/restart; all diff tabs remain read-only, and Markdown keeps its code, preview, and split modes.
+- **Refresh remote branches on demand.** Fetch all configured remotes and prune stale remote-tracking refs from the existing-branch selector and commit-history base selector, then reload the available branches.
 
 ### 2026-12-01
 

@@ -733,6 +733,13 @@ pub async fn git_list_worktrees(repo_path: String) -> Result<Vec<GitWorktreeInfo
 }
 
 #[tauri::command]
+pub async fn git_fetch_all_remotes(repo_path: String) -> Result<(), String> {
+    let op = "git fetch --all --prune";
+    run_git(Path::new(&repo_path), &["fetch", "--all", "--prune"], op).await?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn git_list_branches(repo_path: String) -> Result<Vec<GitBranchInfo>, String> {
     let op = "git for-each-ref";
     let out = run_git(
@@ -1973,6 +1980,47 @@ locked
         assert!(!feat.is_current);
         assert!(!main.is_remote && !feat.is_remote);
         assert_eq!(main.commit.len(), 40);
+    }
+
+    #[tokio::test]
+    async fn fetch_all_remotes_updates_and_prunes_remote_branches() {
+        let tmp = TempDir::new("fetch-remotes");
+        let seed = init_repo(&tmp, "seed");
+        let origin = tmp.0.join("origin.git");
+        let origin_path = origin.to_string_lossy().into_owned();
+        git_sync(&tmp.0, &["init", "--bare", "--initial-branch=main", &origin_path]);
+        git_sync(&seed, &["remote", "add", "origin", &origin_path]);
+        git_sync(&seed, &["push", "origin", "main"]);
+
+        let client_path = tmp.0.join("client");
+        let client_path_str = client_path.to_string_lossy().into_owned();
+        git_sync(&tmp.0, &["clone", &origin_path, &client_path_str]);
+
+        git_sync(&seed, &["branch", "feature/remote"]);
+        git_sync(&seed, &["push", "origin", "feature/remote"]);
+        let before = git_list_branches(client_path_str.clone())
+            .await
+            .expect("branch list before fetching");
+        assert!(!before.iter().any(|b| b.name == "origin/feature/remote"));
+
+        git_fetch_all_remotes(client_path_str.clone())
+            .await
+            .expect("fetch all remotes");
+        let fetched = git_list_branches(client_path_str.clone())
+            .await
+            .expect("branch list after fetching");
+        assert!(fetched
+            .iter()
+            .any(|b| b.name == "origin/feature/remote" && b.is_remote));
+
+        git_sync(&seed, &["push", "origin", "--delete", "feature/remote"]);
+        git_fetch_all_remotes(client_path_str.clone())
+            .await
+            .expect("fetch and prune remotes");
+        let pruned = git_list_branches(client_path_str)
+            .await
+            .expect("branch list after pruning");
+        assert!(!pruned.iter().any(|b| b.name == "origin/feature/remote"));
     }
 
     // ---- Worktree removal guard (pure) ----
