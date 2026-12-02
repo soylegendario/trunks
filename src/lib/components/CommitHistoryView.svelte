@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import {
     gitCancelCommitHistory,
+    gitFetchAllRemotes,
     gitGetCommitHistory,
     gitListBranches,
     type GitBranchInfo,
@@ -32,6 +33,7 @@
   let branches = $state<GitBranchInfo[]>([]);
   let history = $state<HistoryState>(emptyHistory(""));
   let loading = $state(false);
+  let refreshingRemotes = $state(false);
   let error = $state<string | null>(null);
   let activeRequest: string | null = null;
   let counter = 0;
@@ -115,6 +117,23 @@
     baseByWorktree = next;
   }
 
+  async function refreshRemotes() {
+    const path = worktreePath;
+    if (!path || refreshingRemotes) return;
+    refreshingRemotes = true;
+    error = null;
+    try {
+      await gitFetchAllRemotes(path);
+      if (worktreePath !== path) return;
+      branches = await gitListBranches(path);
+      await load(false);
+    } catch (e) {
+      error = String(e);
+    } finally {
+      refreshingRemotes = false;
+    }
+  }
+
   const fmtDate = (t: number) => new Date(t * 1000).toLocaleDateString();
 
   type Section = { title: string | null; commits: GitCommitInfo[] };
@@ -144,6 +163,12 @@
         {/each}
       </select>
     </label>
+    <button
+      onclick={refreshRemotes}
+      disabled={loading || refreshingRemotes || !worktreePath}
+      title="Fetch all remotes and prune deleted branches"
+      aria-label="Fetch all remotes and prune deleted branches"
+    >{refreshingRemotes ? "…" : "⇣"}</button>
     <button onclick={() => load(false)} disabled={loading || !worktreePath} title="Refresh">↻</button>
   </div>
 

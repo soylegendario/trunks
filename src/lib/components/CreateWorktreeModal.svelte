@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { gitListBranches, type GitBranchInfo, type GitWorktreeInfo } from "$lib/git";
+  import { gitFetchAllRemotes, gitListBranches, type GitBranchInfo, type GitWorktreeInfo } from "$lib/git";
   import { projectStore, type ProjectState } from "$lib/projects.svelte";
   import { pickDirectory } from "$lib/dialog";
   import { checkPathExists } from "$lib/storage";
@@ -29,6 +29,7 @@
 
   let branches = $state<GitBranchInfo[]>([]);
   let isLoadingBranches = $state(false);
+  let isRefreshingRemotes = $state(false);
   let isSubmitting = $state(false);
   let errorMessage = $state<string | null>(null);
 
@@ -67,8 +68,9 @@
     }
   });
 
-  async function loadBranches() {
+  async function loadBranches(preserveSelection = false) {
     if (!project) return;
+    const previousSelection = preserveSelection ? selectedBranch : null;
     isLoadingBranches = true;
     try {
       const list = await gitListBranches(project.path);
@@ -78,7 +80,9 @@
       branches = [...local, ...remote];
 
       const available = branches.find((b) => !checkedOutBranches.has(b.name));
-      if (available) {
+      if (previousSelection && branches.some((b) => b.name === previousSelection)) {
+        selectedBranch = previousSelection;
+      } else if (available) {
         selectedBranch = available.name;
       } else if (branches.length > 0) {
         selectedBranch = branches[0].name;
@@ -86,8 +90,24 @@
     } catch (err: any) {
       console.warn("Could not load branches:", err);
       branches = [];
+      errorMessage = String(err);
     } finally {
       isLoadingBranches = false;
+    }
+  }
+
+  async function handleRefreshRemotes() {
+    if (!project || isRefreshingRemotes) return;
+    const repoPath = project.path;
+    isRefreshingRemotes = true;
+    errorMessage = null;
+    try {
+      await gitFetchAllRemotes(repoPath);
+      if (project?.path === repoPath) await loadBranches(true);
+    } catch (err) {
+      errorMessage = String(err);
+    } finally {
+      isRefreshingRemotes = false;
     }
   }
 
@@ -214,7 +234,19 @@
           </div>
         {:else}
           <div class="form-group">
-            <label for="existing-branch-select">Select Branch</label>
+            <div class="branch-select-label">
+              <label for="existing-branch-select">Select Branch</label>
+              <button
+                type="button"
+                class="btn secondary refresh-branches"
+                onclick={handleRefreshRemotes}
+                disabled={isLoadingBranches || isRefreshingRemotes || isSubmitting}
+                title="Fetch all remotes and prune deleted branches"
+                aria-label="Fetch all remotes and prune deleted branches"
+              >
+                {isRefreshingRemotes ? "Fetching…" : "↻ Fetch remotes"}
+              </button>
+            </div>
             {#if isLoadingBranches}
               <div class="loading-hint">Loading project branches...</div>
             {:else if branches.length === 0}
@@ -442,6 +474,18 @@
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+
+  .branch-select-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .refresh-branches {
+    padding: 4px 8px;
+    font-size: 11px;
   }
 
   .sub-label {
