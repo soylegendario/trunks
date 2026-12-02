@@ -10,7 +10,7 @@ The product owner selected the target of an optional, lightweight editor, a shar
 
 ## Context: current implementation
 
-- `src/lib/components/DiffViewer.svelte` displays Git's unified patch as text and colors lines by prefix. Worktree diffs arrive through the existing Git API.
+- `src/lib/components/DiffViewer.svelte` renders Git's unified patch through `PierreCodeSurface.svelte`, using `parsePatchFiles` and vanilla `FileDiff`; all worktree diffs remain read-only and use the existing Git API.
 - `src/lib/components/CommitDiffViewer.svelte` loads a commit diff once and preserves its loading, error, and `truncated` states.
 - `src/lib/components/FileViewer.svelte` reads through `gitReadFile`, polls for updates every 2.5 seconds, and provides code, preview, and split modes for Markdown.
 - `src-tauri/src/git.rs::git_read_file` bounds file size, rejects detected binary data, and validates paths. Its current lossy UTF-8 decoding means returned text cannot be presumed safe to write back as the original bytes.
@@ -48,8 +48,8 @@ The execution sequence and phase-level verification are in [`docs/superpowers/pl
 
 | Surface | Proposed rendering | Editing |
 |---|---|---|
-| Worktree diff, including staged/unstaged views | Pierre `PatchDiff`, using the existing unified patch | Always read-only |
-| Commit diff | Pierre `PatchDiff`, retaining existing loading/error/truncated states | Always read-only |
+| Worktree diff, including staged/unstaged views | Parse the existing unified patch with `parsePatchFiles` and render its file metadata through vanilla `FileDiff` | Always read-only |
+| Commit diff | Parse the existing unified patch with `parsePatchFiles` and render its file metadata through vanilla `FileDiff`, retaining existing loading/error/truncated states | Always read-only |
 | File tab | Pierre `File` for eligible text; existing states and unsupported-content behavior remain | Only after the scope gate, and only when Rust reports the file editable |
 | Markdown file tab | Keep the current code, preview, and split choices | Any editing is limited to the source buffer in the file tab; preview/split must reflect the current in-memory buffer without discarding it |
 
@@ -59,7 +59,9 @@ Provide an explicit Save action and a clear dirty indicator. A failed or conflic
 
 ## Architecture
 
-Introduce a shared Svelte adapter, for example `PierreCodeSurface.svelte`, responsible for mounting, updating, theming, and destroying Pierre's DOM-based surface. It selects `PatchDiff` for existing Git patches and `File` for file contents. `DiffViewer.svelte`, `CommitDiffViewer.svelte`, and `FileViewer.svelte` keep their data loading and status semantics while delegating rendering to the adapter.
+The shared Svelte adapter, `PierreCodeSurface.svelte`, mounts, updates, themes, and disposes Pierre's DOM-based surface. For patches, it uses the vanilla JavaScript API: parse the existing unified patch with `parsePatchFiles` and render the resulting file metadata with `FileDiff`. `PatchDiff` is the React component API and is not used by this Svelte integration. The first read-only delivery migrates `DiffViewer.svelte`; `CommitDiffViewer.svelte` continues to use it and retains its own loading/error/truncated states. In a later read-only phase, the adapter may use vanilla `File` for file contents, and `FileViewer.svelte` can delegate rendering while keeping its current data-loading semantics.
+
+Pierre's custom CSS-variable theme reads Trunks' `--accent-primary` so syntax accents follow the selected color theme. The current app uses a dark surface for every accent variant, so the renderer fixes its syntax theme to a dark palette.
 
 The page/tab layer owns draft state because inactive viewers are unmounted. Rust remains the only component allowed to write worktree files; the UI passes an opaque expected revision with each save and never writes through Node or a browser filesystem API.
 
@@ -72,7 +74,8 @@ graph LR
   DiffViewer --> Surface
   CommitViewer --> Surface
   Surface --> File[File, optional edit mode]
-  Surface --> Patch[PatchDiff, read-only]
+  Surface --> Parse[parsePatchFiles]
+  Parse --> Patch[FileDiff, read-only]
   Page[Page-level draft state] <--> FileViewer
   FileViewer --> Read[git_read_file]
   Read --> Rust[src-tauri git.rs]
@@ -114,6 +117,7 @@ git_write_file(worktree_path, file_path, content, expected_revision)
 - Audit the exact `@pierre/diffs` release, license, browser/runtime support, API stability, package cost, and worker requirements before adoption; record the result in `DEPENDENCY-LICENSE-REVIEW.md`.
 - Validate Pierre's mount/update/destroy lifecycle and theming against the existing theme system. Avoid retaining hidden editor instances solely to preserve drafts; page-level state is the source of truth.
 - Confirm workers are bundled and resolvable in the packaged Tauri application, not only in the development server. Test a production build on supported platforms.
+- The first macOS Tauri build passed with a 11,012 kB uncompressed worker (about 2.0 MB gzip) and an 11.63 MiB `.app`; monitor this footprint and re-evaluate it before extending the integration.
 - The accepted stack remains Tauri 2 + Svelte 5/TypeScript + Rust. A dependency that cannot meet the native cross-platform or local-first requirements is a reason to reassess Pierre, not to assume an Electron migration.
 
 ## Acceptance criteria

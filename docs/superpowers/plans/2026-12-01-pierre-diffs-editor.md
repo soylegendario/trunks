@@ -4,7 +4,7 @@
 
 **Goal:** Evolve Trunks' read-only diff and file inspection into a shared `@pierre/diffs` surface, then—only after the product-scope gate—an optional lightweight editor for existing text files.
 
-**Architecture:** A shared Svelte adapter (for example, `PierreCodeSurface.svelte`) mounts Pierre's `PatchDiff` for unified Git patches and `File` for worktree files. Diff tabs remain read-only; editing is available only in file tabs. Rust remains the sole write boundary, with optimistic revision checks. Draft state lives in the page/tab state so it survives viewer unmounts while the application is open.
+**Architecture:** A shared Svelte adapter (for example, `PierreCodeSurface.svelte`) parses unified Git patches with `parsePatchFiles` and renders their metadata through the vanilla `FileDiff` API; it can later use `File` for worktree files. Diff tabs remain read-only; editing is available only in file tabs. Rust remains the sole write boundary, with optimistic revision checks. Draft state lives in the page/tab state so it survives viewer unmounts while the application is open.
 
 **Tech Stack:** Svelte 5, TypeScript, `@pierre/diffs`, Tauri 2, Rust, Node test runner (`npm run test:unit`), Cargo tests.
 
@@ -41,10 +41,11 @@
 
 **Deliverable:** Worktree and commit patches render through the shared adapter using Pierre's unified-patch support. Existing load/error/empty/truncated behavior remains intact, and every diff remains read-only.
 
-- [ ] **Step 1: Dependency and integration review.** Confirm the candidate version, license, browser support, package size, Svelte/DOM integration API, and worker requirements. Record the decision in `DEPENDENCY-LICENSE-REVIEW.md`; do not install until the review is acceptable.
-- [ ] **Step 2: Implement the shared read-only adapter.** Add lifecycle-safe mount/update/destroy handling for `PatchDiff`, apply the existing theme conventions, and keep the Git unified patch as the input contract.
-- [ ] **Step 3: Migrate diff surfaces.** Update `DiffViewer.svelte` and `CommitDiffViewer.svelte`; preserve commit loading-once behavior and all status messages, including `truncated`.
+- [x] **Step 1: Dependency and integration review.** Confirm the candidate version, license, browser support, package size, Svelte/DOM integration API, and worker requirements. Record the decision in `DEPENDENCY-LICENSE-REVIEW.md`; do not install until the review is acceptable.
+- [x] **Step 2: Implement the shared read-only adapter.** Parse the existing Git unified patch with `parsePatchFiles`, render each resulting file diff with vanilla `FileDiff`, and add lifecycle-safe mount/update/dispose handling, theme conventions, and worker-pool reuse. Do not expose edit options.
+- [x] **Step 3: Migrate diff surfaces.** Update `DiffViewer.svelte` and `CommitDiffViewer.svelte`; preserve commit loading-once behavior and all status messages, including `truncated`.
 - [ ] **Step 4: Validate.** Run `npm run check`, `npm run build`, and `npm run test:unit`. Verify the production Tauri build can load/bundle workers and manually inspect worktree, staged, commit, empty, and truncated diffs. Confirm no edit affordance exists.
+  - Automated checks passed: `npm run check` (0 warnings), `npm run build`, `npm run test:unit` (150 tests), and macOS `npm run tauri build -- --bundles app`; the worker is 11,012 kB uncompressed and the app bundle is 11.63 MiB. Manual GUI inspection of the listed diff cases is still pending, so phase acceptance is not yet fully closed.
 - [ ] **Exit criteria:** Both diff viewers use the shared Pierre adapter, all diffs remain read-only, existing status behavior is preserved, and dependency/license/worker review is recorded.
 
 ---

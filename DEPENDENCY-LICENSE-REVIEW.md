@@ -13,6 +13,14 @@ This is a preliminary manifest and lockfile review of `package.json`, `package-l
 
 - `@xterm/addon-serialize` 0.13.0 declares the MIT license and a peer dependency of `@xterm/xterm ^5.0.0`, which matches the installed 5.5. Later versions target xterm 6 and must not be used until xterm is upgraded. It is now a direct JavaScript runtime dependency (M3 Task 2); no other dependency is added by M3. Metadata-only screening, same caveats as below.
 
+## Addition (`@pierre/diffs`, read-only diff integration)
+
+- Reviewed npm release `@pierre/diffs` 1.7.2: its package metadata declares Apache-2.0, which is compatible with this GPL-3.0-only project. The installed package has not yet been assessed from a release artifact; this remains metadata screening, not legal advice.
+- The package reports 12,604,494 unpacked bytes and depends on `diff`, `shiki`, `lru_map`, and Pierre theme/highlighting packages. React and React DOM are optional peer dependencies; Trunks can use the documented vanilla JavaScript API without adding React.
+- For Svelte, the patch path is `parsePatchFiles` followed by vanilla `FileDiff`; `PatchDiff` is in the React API and is not used. The Vite worker entry is `@pierre/diffs/worker/worker.js`. A custom CSS-variable theme uses Trunks' existing `--accent-primary` and dark surface colors.
+- `npm run build` and `npm run tauri build -- --bundles app` both passed on macOS. Vite emitted the Pierre worker at 11,012 kB uncompressed (about 2.0 MB gzip); the generated `.app` bundle was 11.63 MiB. Vite also reports chunks above 500 kB. This is acceptable for the first read-only delivery pending manual UI review, but the footprint should be reassessed before adding file viewing/editor paths.
+- Decision: proceed with pinned `1.7.2` for the read-only diff integration because its license and vanilla API fit the current stack and the production Tauri build resolves its worker. Reassess if runtime performance or bundle size proves unsuitable.
+
 ## Requires verification
 
 - MPL-2.0 crates appear in the Rust lockfile, including `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, and `selectors`. MPL 2.0 section 3.3 provides a route for distributing a larger work under GPL v3, subject to its conditions; confirm the relevant versions do not exclude secondary licenses and preserve the MPL notices and availability of MPL-covered files as required.
