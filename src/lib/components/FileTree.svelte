@@ -1,17 +1,20 @@
 <script lang="ts">
   import FileTree from "./FileTree.svelte";
-  import { gitListFiles, type GitFileInfo } from "$lib/git";
+  import { gitListFiles, type GitFileInfo, type GitStatusEntry } from "$lib/git";
+  import { getFileTreeStatus } from "$lib/file-tree-logic";
 
   let {
     worktreePath,
     subpath = "",
     depth = 0,
+    statusEntries = [],
     refreshKey = 0,
     onOpenFile,
   }: {
     worktreePath: string;
     subpath?: string;
     depth?: number;
+    statusEntries?: GitStatusEntry[];
     refreshKey?: number;
     onOpenFile?: (path: string, mode: "file" | "diff", cached: boolean) => void;
   } = $props();
@@ -19,6 +22,7 @@
   let entries = $state<GitFileInfo[]>([]);
   let error = $state<string | null>(null);
   let expanded = $state<Record<string, boolean>>({});
+  let statusByPath = $derived(new Map(statusEntries.map((entry) => [entry.path, entry] as const)));
 
   async function load() {
     try {
@@ -54,20 +58,41 @@
             class="row"
             style:padding-left={`${6 + depth * 12}px`}
             onclick={() => (expanded[entry.path] = !expanded[entry.path])}
+            aria-expanded={expanded[entry.path] ?? false}
           >
             <span class="chev">{expanded[entry.path] ? "▾" : "▸"}</span>
-            <span class="name dir">{entry.name}</span>
+            <svg class="folder-icon" viewBox="0 0 16 16" aria-hidden="true">
+              {#if expanded[entry.path]}
+                <path d="M1.75 4.25h4.5l1.5 1.5h6.5l-1.5 6.75h-11z" />
+              {:else}
+                <path d="M1.75 4.25h4.5l1.5 1.5h6.5v7.5h-12.5z" />
+              {/if}
+            </svg>
+            <span class="name">{entry.name}</span>
           </button>
           {#if expanded[entry.path]}
-            <FileTree {worktreePath} subpath={entry.path} depth={depth + 1} {refreshKey} {onOpenFile} />
+            <FileTree
+              {worktreePath}
+              subpath={entry.path}
+              depth={depth + 1}
+              {statusEntries}
+              {refreshKey}
+              {onOpenFile}
+            />
           {/if}
         {:else}
+          {@const fileStatus = getFileTreeStatus(statusByPath.get(entry.path))}
           <button
             class="row file"
             style:padding-left={`${6 + depth * 12 + 12}px`}
             onclick={() => onOpenFile?.(entry.path, "file", false)}
           >
             <span class="name">{entry.name}{entry.is_symlink ? " →" : ""}</span>
+            {#if fileStatus}
+              <span class="status {fileStatus.kind}" title={fileStatus.title} aria-label={fileStatus.title}>
+                {fileStatus.label}
+              </span>
+            {/if}
           </button>
         {/if}
       </li>
@@ -85,17 +110,19 @@
     padding: 2px 6px;
     background: none;
     border: none;
-    color: #c9d1d9;
+    color: #8b949e;
     font: inherit;
     font-size: 12px;
     text-align: left;
     cursor: pointer;
   }
-  .row.file { color: #8b949e; }
-  .row.file:hover { color: #c9d1d9; }
-  .row:hover { background: rgba(255, 255, 255, 0.05); }
+  .row:hover { color: #c9d1d9; background: rgba(255, 255, 255, 0.05); }
   .chev { width: 10px; color: #8b949e; font-size: 10px; }
-  .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dir { color: var(--accent-primary, #9448f8); }
+  .folder-icon { width: 13px; height: 13px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
+  .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .status { flex-shrink: 0; margin-left: auto; font-family: monospace; font-size: 11px; font-weight: 700; }
+  .status.added { color: #3fb950; }
+  .status.modified { color: #d29922; }
+  .status.conflicted { color: #f0883e; }
   .err { color: #ffa198; font-size: 11px; padding: 6px 10px; }
 </style>
