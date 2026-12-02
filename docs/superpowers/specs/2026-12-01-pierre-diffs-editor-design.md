@@ -1,12 +1,12 @@
 # `@pierre/diffs` Integration and Lightweight File Editor — Design
 
-Date: 2026-12-01 · Status: Proposed future design; file editing is not approved for implementation
+Date: 2026-12-01 · Status: Task 4 UI editing implemented (2026-12-02); manual GUI acceptance and Windows/Linux validation pending
 
 ## Intent and status
 
-Improve Trunks' current read-only diff and file inspection with syntax-aware rendering through `@pierre/diffs`, then provide a path to a deliberately small editor for existing text files. This is a proposal for a future scope change, not authorization to implement file writes.
+Improve Trunks' current read-only diff and file inspection with syntax-aware rendering through `@pierre/diffs`, then provide a deliberately small editor for existing text files. The product owner approved the bounded editor scope by requesting implementation of the third delivery on 2026-12-02; the three read-only/native-contract deliveries and the fourth UI editing delivery are now implemented.
 
-The product owner selected the target of an optional, lightweight editor, a shared Pierre surface, in-memory drafts, and editing only in file tabs. The currently approved product documents still define inspection as read-only: `docs/intent.md` lists file editing among the initial-release non-goals, and `docs/spec.md` requires read-only file and diff inspection in FR-07/FR-08. Before implementing any write API or enabling editing, update those documents and obtain explicit product-owner approval in accordance with `AGENTS.md`.
+The product owner selected the target of an optional, lightweight editor, a shared Pierre surface, in-memory drafts, and editing only in file tabs. `docs/intent.md` and `docs/spec.md` explicitly permit that limited scope while preserving read-only diffs and excluding IDE capabilities. Eligible file tabs now expose Pierre editing and explicit safe save; drafts remain process-local, and the GUI acceptance checklist is still pending.
 
 ## Context: current implementation
 
@@ -22,14 +22,14 @@ The product owner selected the target of an optional, lightweight editor, a shar
 - Render existing unified Git patches with Pierre through a shared Svelte surface, without reconstructing the two file versions.
 - Use Pierre's file rendering for supported text files and add syntax highlighting while retaining the existing Markdown modes.
 - Keep every diff surface read-only: worktree unstaged/staged diffs and commit diffs are never editable.
-- If the product-scope gate is approved, edit only existing, eligible worktree files from their file tabs and save explicitly through Rust.
+- Within the approved product scope, edit only existing, eligible worktree files from their file tabs and save explicitly through Rust.
 - Retain unsaved drafts in memory across tab/worktree navigation and component unmounts; make dirty state and external conflicts visible.
 - Preserve Trunks as a local-first terminal workspace and keep the existing Tauri/Svelte/Rust architecture.
 
 ## Non-goals
 
 - Editing patches, staged diffs, or commit snapshots; applying a patch to a file.
-- Creating, renaming, or deleting files; Git staging, committing, or conflict resolution.
+- Creating, renaming, or deleting files; Git staging, committing, or Git merge-conflict resolution.
 - LSP, advanced completion, refactoring, debugging, or a general-purpose IDE experience.
 - Persisting drafts to disk or recovering them after a forced close or application restart.
 - Migrating to Electron or adopting Monaco.
@@ -38,9 +38,9 @@ The product owner selected the target of an optional, lightweight editor, a shar
 
 The work is divided so the initial rendering improvements remain read-only:
 
-1. Pierre diff rendering and file syntax highlighting may proceed as read-only work, subject to the normal dependency/license and Tauri-worker checks.
-2. Before implementing versioned write support or exposing editing controls, update `docs/intent.md` and `docs/spec.md` to define the limited editing capability, eligible files, safety boundaries, and draft lifecycle; obtain explicit product-owner approval.
-3. If the gate is not approved, stop after the read-only phases. Do not add a Rust write command or ship an editing mode.
+1. Pierre diff rendering and file syntax highlighting were delivered read-only, subject to dependency/license and Tauri-worker checks.
+2. The product owner approved the limited editor scope and `docs/intent.md`/`docs/spec.md` now define eligible files and safety boundaries. The gate for the Rust write API is satisfied.
+3. The third delivery added versioned reads and safe native writes; the fourth connects eligible file tabs to that API using in-memory drafts and explicit conflict handling. Diffs remain read-only.
 
 The execution sequence and phase-level verification are in [`docs/superpowers/plans/2026-12-01-pierre-diffs-editor.md`](../plans/2026-12-01-pierre-diffs-editor.md).
 
@@ -50,12 +50,12 @@ The execution sequence and phase-level verification are in [`docs/superpowers/pl
 |---|---|---|
 | Worktree diff, including staged/unstaged views | Parse the existing unified patch with `parsePatchFiles` and render its file metadata through vanilla `FileDiff` | Always read-only |
 | Commit diff | Parse the existing unified patch with `parsePatchFiles` and render its file metadata through vanilla `FileDiff`, retaining existing loading/error/truncated states | Always read-only |
-| File tab | Pierre `File` for eligible text; existing states and unsupported-content behavior remain | Only after the scope gate, and only when Rust reports the file editable |
+| File tab | Pierre `File` for eligible text; existing states and unsupported-content behavior remain | Implemented in Task 4; edit mode is available only when Rust reports the file editable |
 | Markdown file tab | Keep the current code, preview, and split choices | Any editing is limited to the source buffer in the file tab; preview/split must reflect the current in-memory buffer without discarding it |
 
 Editing APIs should load only when an eligible file tab enters edit mode. A binary file, invalid UTF-8 content, oversized file, unsupported file, or failed eligibility check remains non-editable. A read-only view may continue to display replacement-decoded text if that matches current behavior, but it must never be treated as the original bytes for saving.
 
-Provide an explicit Save action and a clear dirty indicator. A failed or conflicting save leaves the user's draft intact. Closing a dirty file tab or normally closing the application must offer a chance to cancel; a forced close or crash can lose in-memory drafts and must not be described as recoverable.
+Provide an explicit Save action and a clear dirty indicator. A failed or conflicting save leaves the user's draft intact. On conflict, the user may explicitly switch to the external version or keep the draft by rebasing it onto the observed external revision; keeping the draft does not write it, and a separate Save is still required. Closing a dirty file tab or normally closing the application offers a chance to cancel; a forced close or crash can lose in-memory drafts and must not be described as recoverable.
 
 ## Architecture
 
@@ -90,13 +90,13 @@ graph LR
 - Key drafts by central file-tab identity so a viewer can be unmounted/remounted without losing its contents. A draft contains at least the original base content, edited content, and base revision; dirty state is derived from these values.
 - Keep drafts only in process memory. Switching tabs or worktrees does not discard them. Closing a dirty tab or normally closing the app requires a discard confirmation; cancel leaves the draft unchanged.
 - Polling may update a clean file view. It must not replace a dirty editor buffer.
-- If the observed file revision changes while a draft is dirty, retain the draft and expose a conflict with enough information to identify the external change. A save with an old expected revision is rejected by Rust. Do not offer a silent or forced overwrite; the user must reload/discard or reconcile manually against the newer file before saving again.
+- If the observed file revision changes while a draft is dirty, retain the draft and expose a conflict. The user must explicitly accept the external version or rebase the local draft onto the observed revision; neither choice writes the file. A subsequent explicit Save uses that revision, and Rust rejects any further stale write.
 - After a successful save, replace the draft's base content/revision with the saved version and mark it clean. A save error preserves the user's current text.
 - If the same file is open in multiple tabs, each tab's draft remains distinct; optimistic revision checks prevent an older tab from silently overwriting a save from another tab.
 
 ## Native data contracts
 
-These are proposed contracts for the implementation phase; they do not exist yet. The exact revision encoding is an implementation decision, but it must identify the bytes read and be opaque to the UI.
+These are the contracts implemented in Task 3. The revision is `sha256:<lowercase-hex>` over the exact original bytes and is opaque to the UI.
 
 ```text
 git_read_file(worktree_path, file_path)
@@ -107,9 +107,11 @@ git_write_file(worktree_path, file_path, content, expected_revision)
 ```
 
 - `editable` is false unless the target is an existing regular file within the configured size limit, its path is safely contained in the selected worktree, and its original bytes are valid UTF-8 text.
-- The revision represents the original bytes, not replacement-decoded display text. A stale `expected_revision` returns a conflict and does not modify the file.
+- The revision represents the original bytes, not replacement-decoded display text. A target that differs at the final revision check returns a conflict without replacing the observed newer content.
 - Rust revalidates the path and filesystem state at write time: worktree containment, path components and symlinks, regular-file status, size, and text validity. The target must still exist; the command never creates a file.
-- Write through an atomic same-filesystem replacement, clean up a temporary file on failure, and preserve required file metadata. Platform-specific replacement behavior and race resistance must be verified for macOS, native Windows, and Linux before claiming support.
+- Stage in the same directory with `tempfile::NamedTempFile`, preserve file permissions, then use `std::fs::rename` for same-filesystem replacement. The standard library maps this to `rename` on Unix and `MoveFileExW` with replacement on Windows; ownership, ACLs, and extended attributes are not guaranteed to survive replacement.
+- Same-filesystem local replacement is expected to be atomic on these native implementations, but network/other filesystems and Windows sharing failures are environment-specific. The current macOS test run does not close Windows/Linux validation; do not claim cross-platform acceptance until tested there.
+- A stale revision is rechecked immediately before replacement, but filesystem operations cannot make a content check and rename a cross-process compare-and-swap. Test the practical race behavior and never describe the API as immune to an external writer racing the final check.
 - The command returns a new revision after a successful save. Error results must distinguish a stale-file conflict from validation and I/O failures well enough for the UI to respond safely.
 
 ## Dependency, theme, and platform constraints
@@ -125,7 +127,7 @@ git_write_file(worktree_path, file_path, content, expected_revision)
 - **AC-PDE-01 — Diff rendering:** Worktree and commit unified patches render through Pierre; empty, error, loading, and truncated states remain understandable; all diff tabs are read-only.
 - **AC-PDE-02 — File inspection:** Supported text files receive syntax-aware rendering without changing file-tab navigation, bounded reads, or error behavior.
 - **AC-PDE-03 — Markdown continuity:** Code, preview, and split modes remain available; when editing is approved, preview/split use the current draft and switching modes does not discard it.
-- **AC-PDE-04 — Scope gate:** No write command or editing control is implemented until `docs/intent.md` and `docs/spec.md` are updated and the owner approves the change.
+- **AC-PDE-04 — Scope gate:** The owner-approved scope is recorded in `docs/intent.md` and `docs/spec.md`; the native write command and the bounded Task 4 file-tab UI are implemented within that scope.
 - **AC-PDE-05 — Draft continuity:** A dirty draft survives viewer unmounts, tab switches, and worktree switches; closing a dirty tab or normally closing the app can be canceled. Restart/crash recovery is explicitly not supported.
 - **AC-PDE-06 — Safe eligibility and save:** Only existing valid UTF-8 text files within limits can be saved. Path escape, symlink escape, missing/non-regular target, invalid content, and oversized writes are rejected.
 - **AC-PDE-07 — Conflict safety:** Stale revisions are rejected without overwriting external changes or losing the in-memory draft; failed writes leave no partial file.
@@ -139,14 +141,14 @@ git_write_file(worktree_path, file_path, content, expected_revision)
 | Pierre API stability, license, or worker bundling does not fit the stack | Audit before dependency adoption; prove packaged Tauri behavior during the read-only phase; stop or reconsider rather than widening scope. |
 | Lossy UTF-8 display is mistaken for original file contents | Carry original-byte revision and `editable: false` for invalid UTF-8; test that such content cannot reach a successful save. |
 | Symlink/path validation has a race with external filesystem changes | Revalidate at the native write boundary immediately before replacement; use platform-safe filesystem primitives and test adversarial path changes where feasible. |
-| Atomic replacement differs across operating systems or changes permissions/metadata | Define and test platform-specific replacement semantics and metadata preservation before accepting the write implementation. |
+| Atomic replacement differs across operating systems or changes permissions/metadata | Use same-directory `std::fs::rename`, preserve permissions, document metadata not preserved, and validate on each supported OS; network filesystems remain unverified. |
 | Polling or remounting drops a draft | Keep draft state above the viewer lifecycle; test tab/worktree switching and external-change handling. |
 | Multiple drafts target the same file | Bind each save to its base revision; stale saves conflict instead of silently winning. |
-| Editing scope conflicts with Trunks' minimal product intent | Keep the explicit approval gate; the read-only phases remain independently deliverable. |
+| Editing scope conflicts with Trunks' minimal product intent | Keep to the owner-approved file-tab/editor limits; the read-only phases remain independently deliverable. |
 
 ## Open implementation decisions
 
-- Select the exact Pierre version and confirm the JavaScript/DOM API and editing API stability during the dependency review.
-- Choose the opaque revision representation and typed Tauri conflict/error contract; it must compare the exact original bytes and remain practical for large files within the existing limit.
-- Finalize conflict resolution presentation and the app-close confirmation mechanism in the context of existing tab/window lifecycle code.
+- Select the exact Pierre version and confirm the JavaScript/DOM API and editing API stability during the dependency review; the editing API is dynamically loaded from `@pierre/diffs/edit` only when editing begins.
+- The revision is `sha256:<lowercase-hex>` over the exact original bytes; the UI handles structured `conflict` errors and refreshes the external version before offering resolution.
+- Complete manual GUI acceptance for editing, draft navigation, save/conflict flows, Markdown modes, and tab/application close cancellation.
 - Measure rendering and memory behavior on representative files; set budgets from evidence rather than inventing thresholds.

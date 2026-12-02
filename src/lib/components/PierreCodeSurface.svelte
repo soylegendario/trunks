@@ -5,9 +5,13 @@
   let {
     diff,
     file,
+    editFile = false,
+    onFileChange,
   }: {
     diff?: string;
     file?: { name: string; contents: string };
+    editFile?: boolean;
+    onFileChange?: (content: string) => void;
   } = $props();
 
   let host: HTMLDivElement;
@@ -16,14 +20,51 @@
   let FileDiffClass: typeof import("@pierre/diffs").FileDiff | undefined;
   let FileClass: typeof import("@pierre/diffs").File | undefined;
   let parsePatch: typeof import("$lib/pierre-diff-logic").parseUnifiedPatch | undefined;
+  let fileInstance: import("@pierre/diffs").File | undefined;
+  let renderedFile: { name: string; contents: string } | undefined;
+  let surfaceActive = false;
+  let detachEditor: (() => void) | undefined;
+  let editorRequest = 0;
+  let editorStarting = false;
+  let editError = $state<string | null>(null);
   let workerPool: WorkerPoolManager | undefined;
   let releaseWorkerPool: (() => void) | undefined;
   let instances: Array<{ cleanUp: (recycle?: boolean) => void }> = [];
 
   function clearRenderedSurface() {
+    finishEditing();
     for (const instance of instances) instance.cleanUp();
     instances = [];
+    fileInstance = undefined;
+    renderedFile = undefined;
     host?.replaceChildren();
+  }
+
+  function finishEditing() {
+    editorRequest += 1;
+    const detach = detachEditor;
+    detachEditor = undefined;
+    detach?.();
+  }
+
+  async function startEditing() {
+    if (detachEditor || editorStarting || !fileInstance) return;
+    editorStarting = true;
+    const request = ++editorRequest;
+    const instance = fileInstance;
+    try {
+      const { Editor } = await import("@pierre/diffs/edit");
+      await instance.prepareForEditing();
+      if (!surfaceActive || request !== editorRequest || !editFile || instance !== fileInstance) return;
+      const editor = new Editor("file");
+      detachEditor = editor.edit(instance);
+      editError = null;
+    } catch (error) {
+      if (request === editorRequest) editError = `Could not start editing: ${String(error)}`;
+    } finally {
+      editorStarting = false;
+      if (editFile && !detachEditor && request !== editorRequest) void startEditing();
+    }
   }
 
   function renderPatch(patch: string) {
@@ -89,10 +130,19 @@
         {
           theme: "trunks-diff",
           disableFileHeader: true,
+          onEditChange: (event) => onFileChange?.(event.file.contents),
+          onEditComplete: (event) => {
+            event.file.cacheKey = `trunks-file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+            onFileChange?.(event.file.contents);
+            return "accept";
+          },
         },
         pool
       );
       instances.push(instance);
+      fileInstance = instance;
+      renderedFile = fileContents;
+      editError = null;
       instance.render({ file: fileContents, containerWrapper: container });
     } catch (error) {
       console.error("Failed to render file with Pierre:", error);
@@ -102,7 +152,7 @@
   }
 
   onMount(() => {
-    let active = true;
+    surfaceActive = true;
 
     void Promise.all([
       import("@pierre/diffs"),
@@ -110,7 +160,7 @@
       import("$lib/pierre-diff-worker"),
     ])
       .then(([diffs, parser, worker]) => {
-        if (!active) return;
+        if (!surfaceActive) return;
         FileDiffClass = diffs.FileDiff;
         FileClass = diffs.File;
         parsePatch = parser.parseUnifiedPatch;
@@ -121,12 +171,13 @@
       })
       .catch((error: unknown) => {
         console.error("Failed to initialize Pierre diff viewer:", error);
-        if (active) ready = true;
+        if (surfaceActive) ready = true;
       });
 
     return () => {
-      active = false;
+      surfaceActive = false;
       ready = false;
+      finishEditing();
       clearRenderedSurface();
       releaseWorkerPool?.();
       releaseWorkerPool = undefined;
@@ -142,6 +193,11 @@
     const currentFile = file;
     if (!ready) return;
     if (currentFile) {
+      if (editFile) return;
+      if (
+        renderedFile?.name === currentFile.name &&
+        renderedFile.contents === currentFile.contents
+      ) return;
       renderFile(currentFile);
     } else if (currentDiff !== undefined) {
       renderPatch(currentDiff);
@@ -150,10 +206,23 @@
       fallbackText = null;
     }
   });
+
+  $effect(() => {
+    const shouldEdit = editFile;
+    void ready;
+    if (!shouldEdit) {
+      finishEditing();
+    } else if (ready && fileInstance) {
+      void startEditing();
+    }
+  });
 </script>
 
 <div class="diff">
   <div class="surface" bind:this={host}></div>
+  {#if editError}
+    <div class="edit-error" role="alert">{editError}</div>
+  {/if}
   {#if fallbackText !== null}
     <pre class="fallback">{fallbackText}</pre>
   {/if}
@@ -175,6 +244,7 @@
     user-select: text;
   }
   .surface { flex: 1; min-height: 0; }
+  .edit-error { flex-shrink: 0; padding: 8px 12px; color: #ffa198; font-size: 12px; }
   :global(.file-diff) { min-width: 0; }
   :global(.file-surface) { min-width: 0; }
   .fallback {

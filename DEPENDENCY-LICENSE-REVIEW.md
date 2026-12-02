@@ -6,7 +6,7 @@ This is a preliminary manifest and lockfile review of `package.json`, `package-l
 
 - The direct JavaScript runtime dependencies (`@tauri-apps/api`, `@tauri-apps/plugin-opener`, `@xterm/xterm`, and `@xterm/addon-fit`) declare MIT or MIT/Apache-2.0 alternatives.
 - The direct JavaScript development tools (`@sveltejs/adapter-static`, `@sveltejs/kit`, `@sveltejs/vite-plugin-svelte`, `@tauri-apps/cli`, `svelte`, `svelte-check`, `typescript`, and `vite`) declare MIT or Apache-2.0 terms.
-- The direct Rust dependencies (`tauri`, `tauri-plugin-opener`, `portable-pty`, `rusqlite`, `serde`, `serde_json`, and `tokio`) use permissive MIT and/or Apache-2.0 terms. Apache-2.0 is compatible with GPL v3.
+- The direct Rust dependencies (`tauri`, `tauri-plugin-opener`, `portable-pty`, `rusqlite`, `serde`, `serde_json`, `sha2`, `tempfile`, and `tokio`) use permissive MIT and/or Apache-2.0 terms. Apache-2.0 is compatible with GPL v3.
 - The reviewed transitive dependency metadata primarily declares MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, or Unlicense terms, which do not present an apparent GPL v3 compatibility conflict.
 
 ## Addition (M3)
@@ -21,6 +21,12 @@ This is a preliminary manifest and lockfile review of `package.json`, `package-l
 - The first two read-only deliveries passed `npm run build` and `npm run tauri build -- --bundles app` on macOS. Adding `File` did not add a dependency or worker entry; the worker remains 11,012 kB uncompressed (about 2.0 MB gzip), and the generated `.app` bundle is 11.63 MiB. Vite reports chunks above 500 kB. Manual UI acceptance for diff/file/Markdown cases remains pending; reassess footprint and runtime performance before enabling editing.
 - Decision: proceed with pinned `1.7.2` for read-only diff and file rendering because its license and vanilla API fit the current stack and the production Tauri build resolves its worker. Reassess if runtime performance or bundle size proves unsuitable.
 
+## Addition (versioned file read/write API)
+
+- Added direct Rust dependencies `sha2` 0.11.1 and `tempfile` 3.27.0; both declare `MIT OR Apache-2.0` and are compatible with this GPL-3.0-only project. Metadata was checked with `cargo info`.
+- `sha2` computes opaque revisions over original bytes; it was already present transitively through `tauri-codegen`. `tempfile` creates a securely named sibling file; replacement uses `std::fs::rename` rather than `NamedTempFile::persist` so the target follows the platform's standard rename operation.
+- Save behavior has been tested on macOS only. Windows/Linux and network filesystem semantics remain unverified; this is not a cross-platform acceptance claim.
+
 ## Requires verification
 
 - MPL-2.0 crates appear in the Rust lockfile, including `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, and `selectors`. MPL 2.0 section 3.3 provides a route for distributing a larger work under GPL v3, subject to its conditions; confirm the relevant versions do not exclude secondary licenses and preserve the MPL notices and availability of MPL-covered files as required.
@@ -29,7 +35,7 @@ This is a preliminary manifest and lockfile review of `package.json`, `package-l
 
 ## Potential incompatibilities
 
-No dependency clearly identified in this manifest/lockfile review appears incompatible with GPL v3. No dependencies were changed. This is a metadata-based screening; it does not verify every release artifact, optional feature, or upstream license exception.
+No dependency clearly identified in this manifest/lockfile review appears incompatible with GPL v3. The versioned file API adds the two direct Rust dependencies listed above; no JavaScript dependencies were added. This is a metadata-based screening; it does not verify every release artifact, optional feature, or upstream license exception.
 
 ## References
 

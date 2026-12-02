@@ -1,10 +1,10 @@
 # Pierre Diffs and Lightweight File Editor — Implementation Plan
 
-> This is a future implementation roadmap. It is not approval to add editing to the current product scope.
+> The owner-approved, staged implementation roadmap. The native write API is in Task 3; Task 4 adds the bounded file-tab editor.
 
-**Goal:** Evolve Trunks' read-only diff and file inspection into a shared `@pierre/diffs` surface, then—only after the product-scope gate—an optional lightweight editor for existing text files.
+**Goal:** Evolve Trunks' read-only diff and file inspection into a shared `@pierre/diffs` surface, followed by a bounded native write API and an optional lightweight editor for existing text files.
 
-**Architecture:** The shared Svelte adapter (`PierreCodeSurface.svelte`) parses unified Git patches with `parsePatchFiles` and renders their metadata through vanilla `FileDiff`; it also renders worktree file contents through vanilla `File`. Diff tabs and file tabs remain read-only in the delivered phases. Any future editing is available only in file tabs, with Rust as the sole write boundary and optimistic revision checks; draft state would live in page/tab state.
+**Architecture:** The shared Svelte adapter (`PierreCodeSurface.svelte`) parses unified Git patches with `parsePatchFiles` and renders their metadata through vanilla `FileDiff`; it also renders worktree file contents through vanilla `File`. Diff tabs remain read-only. Eligible file tabs can enter Pierre edit mode, with Rust as the sole write boundary and optimistic revision checks; drafts live in page/tab state.
 
 **Tech Stack:** Svelte 5, TypeScript, `@pierre/diffs`, Tauri 2, Rust, Node test runner (`npm run test:unit`), Cargo tests.
 
@@ -12,11 +12,11 @@
 
 ## Global Constraints
 
-- **Scope gate:** Editing is outside the currently approved read-only scope in `docs/intent.md` and `docs/spec.md`. Before starting Task 3 or any work that enables file writes, update those documents in line with `AGENTS.md` and obtain product-owner approval. Tasks 1–2 must not enable editing.
+- **Scope gate:** The owner approved the bounded editor scope on 2026-12-02, and `docs/intent.md`/`docs/spec.md` record it. Task 3 implemented the safe Rust API; Task 4 adds UI editing controls and in-memory drafts. Tasks 1–2 remain read-only deliveries.
 - Worktree, staged, and commit diffs are always read-only. Only a file tab for an existing worktree file may be editable; never edit a diff or commit snapshot.
 - Keep Trunks a lightweight workspace, not an IDE: no LSP, advanced completion, refactoring, debugging, file creation/rename/delete, or Electron/Monaco migration.
-- Keep drafts in memory, keyed by file-tab identity. They survive tab switches and viewer unmounts, but not a forced close or restart; warn before discarding a dirty draft.
-- Rust is the only write boundary. Accept only existing, regular, UTF-8 text files within the existing size limit; revalidate worktree containment and symlink components, compare the expected revision, and use an atomic replacement while preserving required metadata.
+- Keep drafts in memory, keyed by file-tab identity. They survive tab switches and viewer unmounts, but not a forced close or restart; confirm before discarding a dirty draft or normally closing the application.
+- Rust is the only write boundary. Accept only existing, regular, UTF-8 text files within the existing size limit; revalidate worktree containment and symlink components, compare the expected revision, and preserve file permissions during replacement. Ownership, ACLs, and extended attributes are not guaranteed to survive.
 - External changes must surface as conflicts; polling must never silently replace a dirty draft or overwrite a newer file.
 - Preserve Markdown code, preview, and split modes. Do not mark replacement-decoded invalid UTF-8 as editable.
 - Review the exact `@pierre/diffs` version and license in `DEPENDENCY-LICENSE-REVIEW.md`; verify worker loading/bundling in the Tauri build before accepting the dependency.
@@ -68,9 +68,9 @@
 
 ### Gate before Task 3: approve the product-scope change
 
-- [ ] Update `docs/intent.md` and `docs/spec.md` to describe the narrowly bounded, optional editing capability and its safety/privacy limits.
-- [ ] Obtain explicit product-owner approval of those scope changes before implementing any write command or enabling editor mode.
-- [ ] If approval is not granted, stop after Tasks 1–2; do not implement Tasks 3–4.
+- [x] Update `docs/intent.md` and `docs/spec.md` to describe the narrowly bounded, optional editing capability and its safety/privacy limits.
+- [x] Obtain explicit product-owner approval of those scope changes before implementing any write command or enabling editor mode; the request to implement Task 3 on 2026-12-02 confirms approval.
+- [x] Approval granted; proceed with Task 3. Editor mode remains deferred to Task 4.
 
 ---
 
@@ -80,41 +80,42 @@
 - Modify: `src-tauri/src/git.rs`, `src-tauri/src/lib.rs`, `src/lib/git.ts`
 - Add Rust tests in the existing Git test module
 
-**Deliverable:** The native API identifies editable text safely and supports an optimistic, atomic save for an existing worktree file. This task is blocked until the scope gate is approved.
+**Deliverable:** The native API identifies editable text safely and supports an optimistic, atomic save for an existing worktree file. The product-scope gate is approved; this task does not expose editing in the UI.
 
-**Proposed contracts (final revision representation is chosen and documented during implementation):**
+**Contracts (revision representation is `sha256:<lowercase-hex>` over the original bytes):**
 - `git_read_file(worktree_path, file_path) -> { content, revision, editable }`
 - `git_write_file(worktree_path, file_path, content, expected_revision) -> { revision }`
-- A revision mismatch returns a conflict and never overwrites the newer contents.
+- A target differing at the final revision check returns a conflict without replacing the observed newer contents; a racing external writer is not protected by a cross-process compare-and-swap.
 
-- [ ] **Step 1: Versioned reads.** Return a revision tied to the original bytes and mark content editable only when it is valid UTF-8 text within current limits; replacement-decoded content must not be saveable.
-- [ ] **Step 2: Safe write command.** Revalidate canonical worktree containment, path components/symlinks, regular-file status, size and UTF-8; compare `expected_revision`; write via a same-filesystem atomic replacement and preserve required file metadata. Define useful conflict/error results.
-- [ ] **Step 3: Register and wrap the command.** Register `git_write_file` in Tauri and expose typed read/write contracts through `src/lib/git.ts`.
-- [ ] **Step 4: Test and validate.** Add Rust tests for successful saves, stale revisions, traversal, symlink escapes, missing/non-regular files, invalid UTF-8, size limits, and atomic-failure behavior. Run `cargo test --manifest-path src-tauri/Cargo.toml` and `npm run check`.
-- [ ] **Exit criteria:** Rust is the only writer; invalid or stale writes are rejected without partial writes; tests cover positive and negative cases.
+- [x] **Step 1: Versioned reads.** Return a revision tied to the original bytes and mark content editable only when it is valid UTF-8 text within current limits; replacement-decoded content must not be saveable.
+- [x] **Step 2: Safe write command.** Revalidate canonical worktree containment, path components/symlinks, regular-file status, size and UTF-8; compare `expected_revision`; stage beside the target, preserve permissions, then replace with `std::fs::rename`. Its same-filesystem behavior still requires Windows/Linux validation before claiming cross-platform acceptance.
+- [x] **Step 3: Register and wrap the command.** Register `git_write_file` in Tauri and expose typed read/write contracts through `src/lib/git.ts`.
+- [x] **Step 4: Test and validate.** Added Rust tests for successful saves, stale revisions, traversal, symlink escapes, missing/non-regular files, invalid UTF-8, size limits, and rejection without modifying the target. `cargo test --manifest-path src-tauri/Cargo.toml` passed all 118 tests with Git 2.39.5; `npm run check` passed. Windows/Linux atomicity validation remains pending.
+- [x] **Exit criteria:** Rust is the only writer; invalid or stale writes are rejected without partial writes; tests cover positive and negative cases on macOS.
+  - Windows/Linux and network-filesystem replacement semantics remain unverified; do not claim cross-platform acceptance until those platforms are tested.
 
 ---
 
 ### Task 4: Enable lightweight editing in file tabs
 
 **Files:**
-- Modify: `src/lib/components/PierreCodeSurface.svelte`, `src/lib/components/FileViewer.svelte`, `src/routes/+page.svelte`, `src/lib/git.ts`
+- Modify: `src/lib/components/PierreCodeSurface.svelte`, `src/lib/components/FileViewer.svelte`, `src/routes/+page.svelte`
 - Add draft logic under `src/lib/` and unit tests under `unit-tests/`
 
 **Deliverable:** Eligible file tabs can be edited and explicitly saved. Drafts survive tab switches/unmounts in the running process; diffs remain read-only.
 
-- [ ] **Step 1: Model drafts in page/tab state.** Key each draft by file-tab identity and retain base content, edited content, and base revision; derive dirty state without storing drafts on disk.
-- [ ] **Step 2: Connect the editor.** Load Pierre's editing API on demand only for eligible file tabs. Keep worktree, staged, and commit diff tabs read-only. Preserve Markdown preview/split modes and define how they interact with a dirty draft.
-- [ ] **Step 3: Save and handle conflicts.** Save explicitly through the Rust command. Polling must not replace a dirty draft; detect external changes and present a conflict resolution path that never silently overwrites either version.
-- [ ] **Step 4: Protect tab and application closure.** Warn before closing a dirty file tab or normally closing the application and allow cancellation; switching tabs/worktrees and viewer unmounts must retain the in-memory draft. Do not claim recovery after a forced close/restart.
-- [ ] **Step 5: Test and validate.** Add unit tests for draft identity, dirty/clean transitions, tab-switch restoration, polling, tab/app close cancellation, save success, and external conflict. Run `npm run check`, `npm run build`, `npm run test:unit`, and `cargo test --manifest-path src-tauri/Cargo.toml`; manually exercise the full editing flow.
-- [ ] **Exit criteria:** Eligible existing text files save safely; drafts persist across in-session navigation; stale writes conflict; closing a dirty tab is guarded; every diff surface remains read-only.
+- [x] **Step 1: Model drafts in page/tab state.** Key each draft by file-tab identity and retain base content, edited content, and base revision; derive dirty state without storing drafts on disk.
+- [x] **Step 2: Connect the editor.** Load Pierre's editing API on demand only for eligible file tabs. Keep worktree, staged, and commit diff tabs read-only. Preserve Markdown preview/split modes and keep the current draft when switching modes.
+- [x] **Step 3: Save and handle conflicts.** Save explicitly through the Rust command. Polling must not replace a dirty draft; detect external changes and present explicit actions to use the external version or keep/rebase the draft before a subsequent save.
+- [x] **Step 4: Protect tab and application closure.** Confirm before closing a dirty file tab or normally closing the application and allow cancellation; switching tabs/worktrees and viewer unmounts retain the in-memory draft. Recovery after a forced close/restart is not supported.
+- [x] **Step 5: Test and validate.** Added unit tests for draft identity, dirty/clean transitions, external-version changes, save completion, and close-guard state; the GUI tab-switch, polling, save, conflict, and cancellation flows still need manual exercise. `npm run check`, `npm run build`, `npm run test:unit` (157), `cargo check`, `cargo test` (118, with Git 2.39.5), `git diff --check`, and `PATH=/usr/bin:$PATH npm run tauri build -- --bundles app` passed. The macOS app bundle is 11.71 MiB and the Pierre worker is 11,012 kB.
+- [x] **Exit criteria:** Eligible existing text files can be edited and explicitly saved; drafts persist across in-session navigation; stale writes surface conflicts; closing a dirty tab/app is guarded; every diff surface remains read-only.
 
 ---
 
 ## Final acceptance
 
 - [ ] All four tasks that pass the product-scope gate meet their exit criteria; if the gate is not approved, only read-only Tasks 1–2 may be delivered.
-- [ ] Run `npm run check && npm run build`, `npm run test:unit`, and `cargo test --manifest-path src-tauri/Cargo.toml` for the completed implementation.
+- [x] Run `npm run check && npm run build`, `npm run test:unit`, and `cargo test --manifest-path src-tauri/Cargo.toml` for the completed implementation.
 - [ ] Complete manual checks for Pierre rendering, Tauri workers, Markdown modes, tab/draft lifecycle, conflict handling, and read-only diffs.
 - [ ] Update `AGENTS.md` status and add a `README.md` Changelog entry only when a user-facing capability is actually incorporated, following repository guidelines.

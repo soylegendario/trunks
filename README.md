@@ -2,9 +2,9 @@
  
 # Trunks — Terminal Workspace
  
-**A lightweight, local-first desktop workspace for Git projects, worktrees, and interactive terminal sessions.**
+**A lightweight, local-first desktop workspace for Git projects, worktrees, interactive terminal sessions, and focused file editing.**
  
-Trunks is built for developers who live in the terminal and frequently juggle multiple branches, worktrees, and long-running processes. Instead of fighting heavy, slow IDEs or getting lost in disconnected terminal windows, Trunks organizes real interactive terminal sessions around Git worktrees with crash-resilient persistence and instant read-only inspection.
+Trunks is built for developers who live in the terminal and frequently juggle multiple branches, worktrees, and long-running processes. Instead of fighting heavy, slow IDEs or getting lost in disconnected terminal windows, Trunks organizes real interactive terminal sessions around Git worktrees with crash-resilient persistence, lightweight inspection, and a narrowly scoped editor for existing text files.
  
 ---
  
@@ -14,12 +14,13 @@ Trunks is built for developers who live in the terminal and frequently juggle mu
 - 💻 **Native Interactive Terminals**: High-fidelity terminal emulation powered by `portable-pty` and `@xterm/xterm`. Full support for full-screen interactive TUIs (`vim`, `top`, `htop`, `less`, `lazygit`), dynamic resizing, ANSI 256/true color, and Unicode.
 - 📑 **Durable Tab Identity**: Tab identity is decoupled from OS processes. Each worktree maintains its own set of terminal tabs. Hidden terminals continue running in the background without UI overhead.
 - 🛡️ **Crash Resilience & Zero Ghost Shells**: Workspace layout and tab metadata persist transactionally in SQLite in Write-Ahead Logging (WAL) mode. When reopened after a reboot or crash, tabs restore gracefully labeled `[restored]`—preventing runaway background processes.
-- 🔍 **Integrated Read-Only Inspector**:
+- 🔍 **Integrated Git & File Inspector**:
   - Live Git status with collapsible directory trees (staged, modified, and untracked changes).
-  - Syntax-highlighted unified diff and file viewers powered by Pierre; worktree and commit diffs and file tabs remain read-only.
+  - Syntax-highlighted diff and file viewers powered by Pierre; existing eligible UTF-8 worktree files can be edited in file tabs, while all diff views remain read-only.
+  - Explicit save with external-change conflict detection; unsaved drafts remain in memory and trigger a warning before discard.
   - Markdown files retain their Código, Vista previa, and split modes.
   - Lazy file tree browser for quick directory navigation.
-  - Open files and diffs side-by-side with terminals in central read-only tabs.
+  - Open files and diffs alongside terminals in central tabs.
   - Per-worktree commit history tab (grouping, base selection, pagination) with first-parent commit diffs as read-only tabs.
 - **Opt-in Terminal Snapshots**: Optionally save each terminal's visible history so restored tabs show the previous output (marked `[Snapshot from <date> — process not restored]`). Off by default; enable it via Settings (gear icon) in the sidebar header. Snapshots are stored locally with restrictive permissions (dir `0700`, files `0600`), size-capped, and deleted when you close a tab, remove a worktree/project, disable the setting, or use **Clear all history**. Terminal output may contain secrets, so a risk notice is shown before enabling.
 - ⚡ **Streamlined Ergonomics**: Resizable side panels with quick keyboard shortcuts (`Cmd+B` / `Ctrl+B` for Projects, `Cmd+L` / `Ctrl+L` for Inspector).
@@ -45,7 +46,7 @@ Trunks is built for developers who live in the terminal and frequently juggle mu
  
 Trunks adheres to four non-negotiable architectural principles:
  
-1. **Not an IDE**: Trunks does not include LSPs, debuggers, or code editors. It is intentionally designed as an uncluttered workspace for terminals and fast inspection.
+1. **Not an IDE**: Trunks excludes LSPs, debuggers, refactoring, and general-purpose IDE features. Its only editing capability is a lightweight file-tab editor for existing UTF-8 worktree files; diffs remain read-only.
 2. **Git is the Single Source of Truth**: The application maintains no secondary shadow database for Git state. Worktree lists, branches, status, and diffs are queried live from the system Git CLI.
 3. **Tab Identity Decoupled from Process Lifecycle**: A terminal tab represents a persistent UI entity attached to a project and directory. The underlying OS process is ephemeral and clean restarts never produce orphaned background processes.
 4. **Tool and AI Agnostic**: The application executes locally and does not orchestrate AI models or vendor APIs. External CLI agents run inside native PTY shells like any standard developer tool.
@@ -139,9 +140,10 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ### 4. Inspecting Git Status & Diffs
 - The right-side **Inspector** updates periodically with the current worktree's status.
 - Files with changes are organized in collapsible directory trees.
-- Click any file to open a read-only tab in the center area:
+- Click a file to open it in a central tab:
   - Modified/staged files open in the **Diff Viewer** showing unified diffs.
-  - Regular files open in the **File Viewer** for instant reference.
+  - Existing text files open in the **File Viewer** with syntax highlighting. Eligible UTF-8 files have an **Editar** action and an explicit **Guardar** action; drafts stay in memory, and external changes are shown as conflicts.
+  - Worktree, staged, and commit diffs are always read-only.
  
 ### 5. Saving Terminal History (Optional)
 - Open **Settings** (gear icon) in the sidebar header and enable **Save terminal history** (off by default; a privacy notice is shown first).
@@ -186,7 +188,7 @@ Trunks has no versioned releases yet, so entries are grouped by date (newest fir
 
 ### 2026-12-02
 
-- **Syntax-highlighted read-only file inspection.** File tabs now use Pierre for source highlighting while retaining the existing Markdown code, preview, and split modes. No file editing or write API was added.
+- **Lightweight file-tab editor.** Existing eligible UTF-8 worktree files can be edited in Pierre and explicitly saved with external-change conflict detection. Drafts survive tab and worktree navigation while Trunks is open, but are not recovered after a crash/restart; all diff tabs remain read-only, and Markdown keeps its code, preview, and split modes.
 
 ### 2026-12-01
 

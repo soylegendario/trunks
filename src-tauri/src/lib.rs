@@ -11,8 +11,7 @@ use pty::{get_system_info, pty_create, pty_kill, pty_list, pty_resize, pty_write
 use git::{
     git_create_worktree, git_get_diff, git_get_status, git_list_branches, git_list_files,
     git_cancel_commit_history, git_get_commit_diff, git_get_commit_history, git_list_worktrees,
-    git_read_file,
-    git_remove_worktree, git_validate_repo,
+    git_read_file, git_remove_worktree, git_validate_repo, git_write_file,
 };
 use snapshots::{
     default_snapshot_dir, snapshot_clear_all, snapshot_delete, snapshot_load, snapshot_reconcile,
@@ -68,6 +67,7 @@ pub fn run() {
             git_get_diff,
             git_list_files,
             git_read_file,
+            git_write_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
