@@ -188,6 +188,7 @@ Trunks has no versioned releases yet, so entries are grouped by date (newest fir
 
 ### 2026-12-02
 
+- **File tree Git-state colors.** File names now share the color of their Git status badge, and changed states propagate through ancestor folders to the worktree root; mixed folder states use a deterministic priority.
 - **File tree status indicators.** Folders use neutral text and small open/closed folder icons; files show compact Git badges for untracked, added, modified, and conflicted states.
 - **Lightweight file-tab editor.** Existing eligible UTF-8 worktree files can be edited in Pierre and explicitly saved with external-change conflict detection. Drafts survive tab and worktree navigation while Trunks is open, but are not recovered after a crash/restart; all diff tabs remain read-only, and Markdown keeps its code, preview, and split modes.
 - **Refresh remote branches on demand.** Fetch all configured remotes and prune stale remote-tracking refs from the existing-branch selector and commit-history base selector, then reload the available branches.

@@ -1,7 +1,7 @@
 <script lang="ts">
   import FileTree from "./FileTree.svelte";
   import { gitListFiles, type GitFileInfo, type GitStatusEntry } from "$lib/git";
-  import { getFileTreeStatus } from "$lib/file-tree-logic";
+  import { getFileTreeDirectoryStatuses, getFileTreeStatus } from "$lib/file-tree-logic";
 
   let {
     worktreePath,
@@ -23,6 +23,7 @@
   let error = $state<string | null>(null);
   let expanded = $state<Record<string, boolean>>({});
   let statusByPath = $derived(new Map(statusEntries.map((entry) => [entry.path, entry] as const)));
+  let directoryStatuses = $derived(getFileTreeDirectoryStatuses(statusEntries));
 
   async function load() {
     try {
@@ -54,8 +55,9 @@
     {#each sorted(entries) as entry (entry.path)}
       <li>
         {#if entry.is_dir}
+          {@const directoryStatus = directoryStatuses.get(entry.path)}
           <button
-            class="row"
+            class="row {directoryStatus?.kind ?? ''}"
             style:padding-left={`${6 + depth * 12}px`}
             onclick={() => (expanded[entry.path] = !expanded[entry.path])}
             aria-expanded={expanded[entry.path] ?? false}
@@ -83,7 +85,7 @@
         {:else}
           {@const fileStatus = getFileTreeStatus(statusByPath.get(entry.path))}
           <button
-            class="row file"
+            class="row file {fileStatus?.kind ?? ''}"
             style:padding-left={`${6 + depth * 12 + 12}px`}
             onclick={() => onOpenFile?.(entry.path, "file", false)}
           >
@@ -116,11 +118,15 @@
     text-align: left;
     cursor: pointer;
   }
-  .row:hover { color: #c9d1d9; background: rgba(255, 255, 255, 0.05); }
+  .row:hover { background: rgba(255, 255, 255, 0.05); }
+  .row:not(.added):not(.modified):not(.conflicted):hover { color: #c9d1d9; }
   .chev { width: 10px; color: #8b949e; font-size: 10px; }
   .folder-icon { width: 13px; height: 13px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .status { flex-shrink: 0; margin-left: auto; font-family: monospace; font-size: 11px; font-weight: 700; }
+  .row.added { color: #3fb950; }
+  .row.modified { color: #d29922; }
+  .row.conflicted { color: #f0883e; }
   .status.added { color: #3fb950; }
   .status.modified { color: #d29922; }
   .status.conflicted { color: #f0883e; }
