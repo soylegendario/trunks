@@ -7,6 +7,11 @@ export interface FileTreeStatus {
 }
 
 const isNone = (status: string) => status === "." || status === " " || status === "";
+const statusPriority: Record<FileTreeStatus["kind"], number> = {
+  added: 1,
+  modified: 2,
+  conflicted: 3,
+};
 
 export function getFileTreeStatus(entry: GitStatusEntry | undefined): FileTreeStatus | null {
   if (!entry) return null;
@@ -19,4 +24,25 @@ export function getFileTreeStatus(entry: GitStatusEntry | undefined): FileTreeSt
     return { label: "M", kind: "modified", title: "Modified file" };
   }
   return null;
+}
+
+export function getFileTreeDirectoryStatuses(entries: GitStatusEntry[]): Map<string, FileTreeStatus> {
+  const statuses = new Map<string, FileTreeStatus>();
+
+  for (const entry of entries) {
+    const fileStatus = getFileTreeStatus(entry);
+    if (!fileStatus) continue;
+
+    let separator = entry.path.lastIndexOf("/");
+    while (separator >= 0) {
+      const directoryPath = entry.path.slice(0, separator);
+      const currentStatus = statuses.get(directoryPath);
+      if (!currentStatus || statusPriority[fileStatus.kind] > statusPriority[currentStatus.kind]) {
+        statuses.set(directoryPath, fileStatus);
+      }
+      separator = directoryPath.lastIndexOf("/");
+    }
+  }
+
+  return statuses;
 }
