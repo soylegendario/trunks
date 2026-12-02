@@ -99,6 +99,13 @@ export async function gitListBranches(repoPath: string): Promise<GitBranchInfo[]
 }
 
 /**
+ * Fetches all configured remotes and prunes deleted remote-tracking branches.
+ */
+export async function gitFetchAllRemotes(repoPath: string): Promise<void> {
+  return await invoke("git_fetch_all_remotes", { repoPath });
+}
+
+/**
  * Creates a new worktree at `worktreePath` checking out `branch` (or creating it if `newBranch` is true).
  */
 export async function gitCreateWorktree(
