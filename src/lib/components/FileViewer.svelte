@@ -3,6 +3,7 @@
   import { gitGetDiff, gitReadFile, gitWriteFile, type GitReadFileResult } from "$lib/git";
   import DiffViewer from "./DiffViewer.svelte";
   import PierreCodeSurface from "./PierreCodeSurface.svelte";
+  import type { FileScrollArea, FileScrollOffset, FileScrollPositions } from "$lib/file-view-logic";
   import { isMarkdownPath, renderMarkdown } from "$lib/markdown-logic";
   import {
     createFileDraft,
@@ -23,6 +24,8 @@
     cached = false,
     draft = null,
     onDraftChange,
+    scrollPositions = {},
+    onScrollPositionChange,
   }: {
     worktreePath: string;
     path: string;
@@ -30,6 +33,8 @@
     cached?: boolean;
     draft: FileDraft | null;
     onDraftChange: (draft: FileDraft | null) => void;
+    scrollPositions: FileScrollPositions;
+    onScrollPositionChange: (area: FileScrollArea, position: FileScrollOffset) => void;
   } = $props();
 
   const POLL_MS = 2500;
@@ -97,6 +102,7 @@
   });
 
   let view = $state<"preview" | "code" | "split">("preview");
+  let markdownScrollContainer = $state<HTMLDivElement | null>(null);
   let isMd = $derived(mode === "file" && isMarkdownPath(path));
   let html = $derived(isMd && view !== "code" ? renderMarkdown(displayedContent) : "");
 
@@ -104,6 +110,28 @@
     void path;
     view = "preview";
   });
+
+  $effect(() => {
+    const position = scrollPositions.markdown ?? { top: 0, left: 0 };
+    if (!loaded || !isMd || view === "code") return;
+    void tick().then(() => {
+      const container = markdownScrollContainer;
+      if (!container) return;
+      if (container.scrollTop !== position.top) container.scrollTop = position.top;
+      if (container.scrollLeft !== position.left) container.scrollLeft = position.left;
+    });
+  });
+
+  function onMarkdownScroll(event: Event) {
+    const container = event.currentTarget;
+    if (container instanceof HTMLElement) {
+      onScrollPositionChange("markdown", { top: container.scrollTop, left: container.scrollLeft });
+    }
+  }
+
+  function onCodeScroll(position: FileScrollOffset) {
+    onScrollPositionChange("code", position);
+  }
 
   function onMdClick(e: MouseEvent) {
     if ((e.target as HTMLElement | null)?.closest("a")) e.preventDefault();
@@ -251,7 +279,11 @@
     <div class="hint">Loading…</div>
   {:else if mode === "diff"}
     {#if content}
-      <DiffViewer diff={content} />
+      <DiffViewer
+        diff={content}
+        scrollPosition={scrollPositions.code ?? { top: 0, left: 0 }}
+        onScrollPositionChange={onCodeScroll}
+      />
     {:else}
       <div class="hint">No textual changes.</div>
     {/if}
@@ -271,10 +303,17 @@
           file={{ name: path, contents: displayedContent }}
           editFile={editing}
           onFileChange={onEditorChange}
+          scrollPosition={scrollPositions.code ?? { top: 0, left: 0 }}
+          onScrollPositionChange={onCodeScroll}
         />
       </div>
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="md" onclick={onMdClick}>{@html html}</div>
+      <div
+        class="md"
+        bind:this={markdownScrollContainer}
+        onscroll={onMarkdownScroll}
+        onclick={onMdClick}
+      >{@html html}</div>
     </div>
   {:else if isMd && view === "preview"}
     {#if error}<div class="err">{error}</div>{/if}
@@ -287,7 +326,12 @@
       </div>
     {/if}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-    <div class="md" onclick={onMdClick}>{@html html}</div>
+    <div
+      class="md"
+      bind:this={markdownScrollContainer}
+      onscroll={onMarkdownScroll}
+      onclick={onMdClick}
+    >{@html html}</div>
   {:else}
     {#if error}<div class="err">{error}</div>{/if}
     {#if saveError}<div class="err">{saveError}</div>{/if}
@@ -302,6 +346,8 @@
       file={{ name: path, contents: displayedContent }}
       editFile={editing}
       onFileChange={onEditorChange}
+      scrollPosition={scrollPositions.code ?? { top: 0, left: 0 }}
+      onScrollPositionChange={onCodeScroll}
     />
   {/if}
 </div>

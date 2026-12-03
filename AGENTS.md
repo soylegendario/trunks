@@ -88,7 +88,8 @@ Every agent must respect the principles defined in [`docs/intent.md`](docs/inten
   - [x] **File tree and Git inspector status colors:** file status badges appear left of file names; changed file names and ancestor folders use the same added/modified/conflicted colors in both views, with deterministic priority. `npm run check` (0 warnings), `npm run build`, and `npm run test:unit` (161) pass.
   - [x] **Reuse the open diff tab:** opening a worktree diff or commit diff replaces the selected worktree's existing diff tab, preserving its tab identity and pane; regular file tabs and other worktrees remain separate. `npm run check`, `npm run test:unit` (164), and `npm run build` pass.
   - [x] **Prevent accidental modal dismissal:** clicking outside Add Project, Create Worktree, Settings, Remove Project, or Remove Worktree no longer closes the dialog; explicit close/cancel controls and Escape still work. `npm run check`, `npm run test:unit`, and `npm run build` pass.
-- **Next Objective:** Complete the pending manual GUI acceptance for all four Pierre deliveries and obtain Windows/Linux validation before claiming cross-platform file replacement support. Keep every diff surface read-only.
+  - [x] **Preserve file-view scroll and highlight editor selections:** code and Markdown preview offsets are held per file-tab ID while the app runs, including separate split-view offsets; Pierre editor selections now have a visible accent highlight. `npm run check` (0 warnings), `npm run test:unit` (166), and `npm run build` pass; manual GUI verification remains pending.
+- **Next Objective:** Complete the pending manual GUI acceptance for all four Pierre deliveries, including file-tab scroll restoration and editor selection visibility, and obtain Windows/Linux validation before claiming cross-platform file replacement support. Keep every diff surface read-only.
 
 ---
 

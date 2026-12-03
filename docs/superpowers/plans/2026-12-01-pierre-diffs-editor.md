@@ -136,3 +136,13 @@
 - [x] Remove backdrop-click dismissal from Add Project, Create Worktree, Settings, Remove Project, and Remove Worktree dialogs.
 - [x] Verify with `npm run check`, `npm run test:unit`, `npm run build`, and `git diff --check`.
 - [x] Record the behavior in project status and the README changelog.
+
+## Follow-up: Preserve file scroll and highlight selections
+
+**Goal:** A file tab restores its code and Markdown preview scroll offsets when revisited in the same app session, while selected text is visibly highlighted in Pierre edit mode.
+
+- [x] Keep code and Markdown scroll offsets separately in page memory keyed by file-tab identity; clear them when a tab closes or its diff content is replaced.
+- [x] Restore offsets for source files, diffs, and Markdown preview/split views, and add visible selection styling to Pierre's file surface.
+- [x] Verify with `npm run check` (0 errors/warnings), `npm run test:unit` (166 tests), and `npm run build` (successful; Vite chunk-size and SvelteKit fallback warnings remain).
+- [ ] Manually verify tab-switch restoration for source and Markdown views, independent split offsets, and visible selection while editing.
+- [x] Record the behavior in the design spec, project status, and README changelog.

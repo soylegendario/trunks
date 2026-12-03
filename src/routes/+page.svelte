@@ -27,6 +27,12 @@
     type FileDraft,
     type FileDraftsByTab,
   } from "$lib/file-draft-logic";
+  import {
+    updateFileScrollPosition as rememberFileScrollPosition,
+    type FileScrollArea,
+    type FileScrollOffset,
+    type FileScrollPositions,
+  } from "$lib/file-view-logic";
   import TerminalView from "$lib/TerminalView.svelte";
   import WorktreeList from "$lib/components/WorktreeList.svelte";
   import InspectorPanel from "$lib/components/InspectorPanel.svelte";
@@ -64,6 +70,7 @@
   // File/diff tabs and drafts remain in memory; drafts are keyed by stable file-tab identity.
   let fileTabs = $state<FileTab[]>([]);
   let fileDrafts = $state<FileDraftsByTab>({});
+  let fileScrollPositions = $state<Record<string, FileScrollPositions>>({});
   let activeFileId = $state("");
   let visibleFileTabs = $derived(
     fileTabs.filter((f) => f.worktreePath === projectStore.selectedWorktreePath)
@@ -74,11 +81,25 @@
     fileDrafts = draft ? setFileDraft(fileDrafts, id, draft) : removeFileDraft(fileDrafts, id);
   }
 
+  function updateFileScroll(id: string, area: FileScrollArea, offset: FileScrollOffset) {
+    const current = fileScrollPositions[id] ?? {};
+    const next = rememberFileScrollPosition(current, area, offset);
+    if (next !== current) fileScrollPositions = { ...fileScrollPositions, [id]: next };
+  }
+
+  function clearFileScroll(id: string) {
+    if (!(id in fileScrollPositions)) return;
+    const next = { ...fileScrollPositions };
+    delete next[id];
+    fileScrollPositions = next;
+  }
+
   function openFileTab(path: string, mode: "file" | "diff", cached: boolean) {
     const wt = projectStore.selectedWorktreePath;
     if (!wt) return;
     const reusableDiff = mode === "diff" ? findOpenDiffTab(fileTabs, wt) : undefined;
     if (reusableDiff) {
+      clearFileScroll(reusableDiff.id);
       fileTabs = fileTabs.map((file) =>
         file.id === reusableDiff.id ? { id: reusableDiff.id, worktreePath: wt, path, mode, cached } : file
       );
@@ -97,6 +118,7 @@
     if (!wt) return;
     const reusableDiff = findOpenDiffTab(fileTabs, wt);
     if (reusableDiff) {
+      clearFileScroll(reusableDiff.id);
       const title = commitTabTitle(shortHash, subject);
       fileTabs = fileTabs.map((file) =>
         file.id === reusableDiff.id
@@ -129,6 +151,7 @@
       !!holder && holder.id === layout.focusedPaneId && holder.tabs[holder.activeIndex]?.id === id;
     fileTabs = fileTabs.filter((f) => f.id !== id);
     updateFileDraft(id, null);
+    clearFileScroll(id);
     let next = closeLayoutTab(layout, id);
     // As before: closing the focused read-only tab returns to the terminal underneath it, but only
     // when that terminal sits in the same pane.
@@ -1032,6 +1055,8 @@
                 cached={file.cached}
                 draft={fileDrafts[file.id] ?? null}
                 onDraftChange={(draft) => updateFileDraft(file.id, draft)}
+                scrollPositions={fileScrollPositions[file.id] ?? {}}
+                onScrollPositionChange={(area, scrollTop) => updateFileScroll(file.id, area, scrollTop)}
               />
             {/if}
           </div>
