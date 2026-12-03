@@ -89,12 +89,14 @@
             style:padding-left={`${6 + depth * 12 + 12}px`}
             onclick={() => onOpenFile?.(entry.path, "file", false)}
           >
-            <span class="name">{entry.name}{entry.is_symlink ? " →" : ""}</span>
             {#if fileStatus}
               <span class="status {fileStatus.kind}" title={fileStatus.title} aria-label={fileStatus.title}>
                 {fileStatus.label}
               </span>
+            {:else}
+              <span class="status-placeholder" aria-hidden="true"></span>
             {/if}
+            <span class="name">{entry.name}{entry.is_symlink ? " →" : ""}</span>
           </button>
         {/if}
       </li>
@@ -123,7 +125,8 @@
   .chev { width: 10px; color: #8b949e; font-size: 10px; }
   .folder-icon { width: 13px; height: 13px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
   .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .status { flex-shrink: 0; margin-left: auto; font-family: monospace; font-size: 11px; font-weight: 700; }
+  .status, .status-placeholder { width: 14px; flex-shrink: 0; text-align: center; }
+  .status { font-family: monospace; font-size: 11px; font-weight: 700; }
   .row.added { color: #3fb950; }
   .row.modified { color: #d29922; }
   .row.conflicted { color: #f0883e; }

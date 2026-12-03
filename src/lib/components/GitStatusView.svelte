@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { GitStatusEntry, GitStatusResult } from "$lib/git";
+  import { getFileTreeDirectoryStatuses, getFileTreeStatus } from "$lib/file-tree-logic";
 
   let {
     worktreePath,
@@ -24,12 +25,6 @@
     return c;
   }
 
-  function badgeClass(e: GitStatusEntry): string {
-    if (e.kind === "untracked") return "untracked";
-    if (e.kind === "conflicted") return "conflicted";
-    return badge(e) === "D" ? "deleted" : badge(e) === "A" ? "added" : "modified";
-  }
-
   let staged = $derived(
     (status?.entries ?? []).filter((e) => e.kind === "tracked" && !isNone(e.index_status))
   );
@@ -40,7 +35,15 @@
   );
 
   type Row =
-    | { type: "dir"; key: string; name: string; depth: number; count: number; open: boolean }
+    | {
+        type: "dir";
+        key: string;
+        path: string;
+        name: string;
+        depth: number;
+        count: number;
+        open: boolean;
+      }
     | { type: "file"; key: string; name: string; depth: number; entry: GitStatusEntry };
   type DirNode = { dirs: Map<string, DirNode>; files: GitStatusEntry[]; count: number };
 
@@ -78,7 +81,15 @@
         const child = node.dirs.get(name)!;
         const key = `${section}:${prefix}${name}`;
         const open = !hidden.has(key);
-        rows.push({ type: "dir", key, name, depth, count: child.count, open });
+        rows.push({
+          type: "dir",
+          key,
+          path: `${prefix}${name}`,
+          name,
+          depth,
+          count: child.count,
+          open,
+        });
         if (open) walk(child, `${prefix}${name}/`, depth + 1);
       }
       for (const e of [...node.files].sort((a, b) => a.path.localeCompare(b.path))) {
@@ -97,6 +108,7 @@
 
   let stagedRows = $derived(buildRows(staged, "s", collapsed));
   let unstagedRows = $derived(buildRows(unstaged, "u", collapsed));
+  let directoryStatuses = $derived(getFileTreeDirectoryStatuses(status?.entries ?? []));
 
   function select(e: GitStatusEntry, cached: boolean) {
     selected = { path: e.path, cached };
@@ -123,7 +135,11 @@
         <h4>Staged ({staged.length})</h4>
         {#each stagedRows as r (r.key)}
           {#if r.type === "dir"}
-            <button class="item dir" style:padding-left="{10 + r.depth * 12}px" onclick={() => toggleDir(r.key)}>
+            <button
+              class="item dir {directoryStatuses.get(r.path)?.kind ?? ''}"
+              style:padding-left="{10 + r.depth * 12}px"
+              onclick={() => toggleDir(r.key)}
+            >
               <span class="chev">{r.open ? "▾" : "▸"}</span>
               <span class="path">{r.name}</span>
               <span class="cnt">{r.count}</span>
@@ -135,7 +151,7 @@
               class:active={selected?.path === r.entry.path && selected?.cached}
               onclick={() => select(r.entry, true)}
             >
-              <span class="badge added">{r.entry.index_status}</span>
+              <span class="badge {getFileTreeStatus(r.entry)?.kind ?? ''}">{r.entry.index_status}</span>
               <span class="path" title={r.entry.path}>{r.name}</span>
             </button>
           {/if}
@@ -145,19 +161,23 @@
         <h4>Changes ({unstaged.length})</h4>
         {#each unstagedRows as r (r.key)}
           {#if r.type === "dir"}
-            <button class="item dir" style:padding-left="{10 + r.depth * 12}px" onclick={() => toggleDir(r.key)}>
+            <button
+              class="item dir {directoryStatuses.get(r.path)?.kind ?? ''}"
+              style:padding-left="{10 + r.depth * 12}px"
+              onclick={() => toggleDir(r.key)}
+            >
               <span class="chev">{r.open ? "▾" : "▸"}</span>
               <span class="path">{r.name}</span>
               <span class="cnt">{r.count}</span>
             </button>
           {:else}
             <button
-              class="item"
+              class="item {getFileTreeStatus(r.entry)?.kind ?? ''}"
               style:padding-left="{10 + r.depth * 12}px"
               class:active={selected?.path === r.entry.path && !selected?.cached}
               onclick={() => select(r.entry, false)}
             >
-              <span class="badge {badgeClass(r.entry)}">{badge(r.entry)}</span>
+              <span class="badge {getFileTreeStatus(r.entry)?.kind ?? ''}">{badge(r.entry)}</span>
               <span class="path" title={r.entry.path}>{r.name}</span>
             </button>
           {/if}
@@ -194,6 +214,9 @@
   }
   .item:hover { background: rgba(255, 255, 255, 0.05); }
   .item.active { background: var(--accent-muted, rgba(148, 72, 248, 0.18)); }
+  .item.added { color: #3fb950; }
+  .item.modified { color: #d29922; }
+  .item.conflicted { color: #f0883e; }
   .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .badge {
     width: 14px;
@@ -207,9 +230,6 @@
   .cnt { margin-left: auto; font-size: 10px; color: #6e7681; }
   .modified { color: #d29922; }
   .added { color: #3fb950; }
-  .deleted { color: #f85149; }
-  .untracked { color: #8b949e; }
-  .conflicted { color: #f0883e; }
   .hint { padding: 8px 10px; font-size: 12px; color: #8b949e; }
   .err { padding: 8px 10px; font-size: 11px; color: #ffa198; }
 </style>
