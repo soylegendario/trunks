@@ -16,7 +16,7 @@
 - Drag uses **pointer events**, never the HTML5 drag-and-drop API (Tauri on Windows).
 - No new Rust command, no SQLite/schema change, no new npm dependency. The only permitted Rust change is a PTY-kill-on-quit hook, and only if Task 4 Step 6 finds it missing.
 - Layouts are in memory only; not persisted across restarts.
-- Ephemeral shells: not in `tabs`, not in the sidebar, no snapshots, not persisted; they inherit the parent's cwd and take keyboard focus on creation.
+- Ephemeral shells: not in `tabs`, the sidebar, or pane tab bars; no close button, snapshots, or persistence. They inherit the parent's cwd and take keyboard focus on creation; `exit` closes their pane.
 - xterm instances are never remounted or reparented when a pane moves or resizes (anti-goal).
 - Before finishing: `npm run check && npm run build`, `npm run test:unit`, `cargo test --manifest-path src-tauri/Cargo.toml`; README Changelog entry and `AGENTS.md` status updated (repo rule). Docs live under `docs/superpowers/`.
 - Commit steps run only when the user asks (`AGENTS.md` §6); conventional prefixes.
@@ -98,12 +98,12 @@
 **Interfaces:**
 - Consumes: Tasks 1–2.
 - Produces:
-  - `PaneTabBar` props: `{ items: PaneBarItem[]; activeIndex: number; focused: boolean; onSelect(index: number): void; onClose(item: PaneBarItem): void; onNewTerminal(): void; onStartShell(id: string): void; onRestart(id: string): void }`, where `PaneBarItem = {kind:"terminal"; tab: TerminalTab} | {kind:"file"; file: FileTab} | {kind:"ephemeral"; id: string; title: string}` (exported from the component's module script). It reproduces today's tab markup exactly (status dot, badges, ▶ Start, ↻, stale ⚠️, ×, file icons) plus the `+` button.
+  - `PaneTabBar` props: `{ items: PaneBarItem[]; activeIndex: number; focused: boolean; onSelect(index: number): void; onClose(item: PaneBarItem): void; onNewTerminal(): void; onStartShell(id: string): void; onRestart(id: string): void }`, where `PaneBarItem = {kind:"terminal"; tab: TerminalTab} | {kind:"file"; file: FileTab} | {kind:"ephemeral"; id: string; title: string}` (exported from the component's module script). Persistent terminal and file tabs retain their controls; an ephemeral is not rendered as a tab and has no close button, and `+` appears only when the pane contains a persistent terminal tab.
   - `TerminalView` props become `{ session; isActive: boolean; focused: boolean; rect: Rect | null }`: absolutely positioned at `rect` (px); hidden when `rect` is null or `!isActive`; calls `session.scheduleFit()` when the rect size changes; focuses xterm only when `isActive && focused`.
 
 - [x] **Step 1: Extract `PaneTabBar`** from the markup at `+page.svelte` ~L577–667 and move the `.tab*`, `.new-tab-btn` styles with it. In the page, render exactly one bar for the single root pane. Run `npm run check` → PASS; app looks identical.
 - [x] **Step 2: Layout state in the page.** `layouts = $state<Record<string, Layout>>({})` keyed by `projectStore.selectedWorktreePath ?? ""`; `layout` derived from it (created with `createLayout` on first use). An `$effect` (after `isLoaded`) runs `reconcileLayout(layout, validRefs)` where `validRefs` = visible terminal tabs + visible file tabs, assigning only when the returned object differs.
-- [x] **Step 3: Replace active-tab mutation sites** (`createTab`, `closeTab`, `selectTab`, `openFileTab`, `openCommitTab`, `closeFileTab`, and the effect at ~L134) with layout calls (`activateTab`, and `closeTab` imported as `closeLayoutTab` because the page already defines `closeTab`). `activeTabId`/`activeFileId` stay as variables updated by an `$effect` from `activeRef(layout)` (terminal → `activeTabId`; file → `activeFileId`, else `""`), so `persistLayoutState`, the sidebar's `activeTerminalId` and snapshot code keep working. After restore, call `activateTab` with the persisted `active_tab_id`. New file/diff/commit tabs go into the focused pane.
+- [x] **Step 3: Replace active-tab mutation sites** (`createTab`, `closeTab`, `selectTab`, `openFileTab`, `openCommitTab`, `closeFileTab`, and the effect at ~L134) with layout calls (`activateTab`, and `closeTab` imported as `closeLayoutTab` because the page already defines `closeTab`). `activeTabId`/`activeFileId` stay as variables updated by an `$effect` from `activeRef(layout)` (terminal → `activeTabId`; file → `activeFileId`, else `""`), so `persistLayoutState`, the sidebar's `activeTerminalId` and snapshot code keep working. After restore, call `activateTab` with the persisted `active_tab_id`. File/diff/commit tabs activate in the pane of their associated persistent terminal.
 - [x] **Step 4: Flat rendering.** Replace the `ResizeObserver` on `centerElement` with one on the `.center-content` container storing `centerBounds`; compute `computeRects` + `placeTabs(layout, panes, 38)` (38 = existing header height). Render in `.center-content`: one `PaneTabBar` per pane (absolute at its pane rect), `TerminalView` for every session in `tabs` with its `Placement` (null for tabs outside the layout), and file/diff/commit viewers for each pane's active read-only tab (keyed by id, absolute at the body rect). Remove `.file-overlay` and the old header bar; keep the empty state for an empty single pane.
 - [ ] **Step 5: Verify.** `npm run check && npm run build` and `npm run test:unit` PASS. Manual (`npm run tauri dev`): behaviour identical to before — open/close/switch terminals, `+`, restored tabs with ▶ Start, file and commit tabs from the inspector, sidebar highlight, switching worktrees and back, resizing side panels and the window refits the terminal.
   - Note: automated checks passed; manual pass pending, see `2026-11-28-terminal-splits-manual-pass.md`.
@@ -125,9 +125,9 @@
 
 - [x] **Step 1: `TerminalSession` option** as specified; ephemerals use a synthetic `TerminalTab` `{id: ephemeralId(parentId, n), title: "shell", cwd: <parent's cwd>, status: "running"}`.
 - [x] **Step 2: `splitActive(dir)`** — resolves the active item (a terminal, or an ephemeral → use its `parentId` for cwd and counter), creates the session, registers it, then `layout = addEphemeral(layout, activeItemId, ref, dir)`; the new pane is focused so `TerminalView` gives it keyboard focus.
-- [x] **Step 3: Render ephemerals** in the same flat list as terminals; the `PaneBarItem` `ephemeral` shows title `shell` and a × that calls `closeEphemeral`.
+- [x] **Step 3: Render ephemerals** in the same flat list as terminals; ephemeral items remain available to pane logic and split controls but are not rendered as tabs and have no × close button.
 - [x] **Step 4: Lifecycle.** The session's status callback `"stopped"` → `closeEphemeral(id)` (pane closes on `exit`); `closeEphemeral` = `closeTab(layout, id)` + `session.destroy()` + map delete, no snapshot calls. Closing a parent terminal, and the reconcile effect (orphan sweep: ephemerals whose parent is not a valid tab), also destroy ephemerals. If the parent's PTY exits, its ephemerals keep running.
-- [ ] **Step 5: Verify.** `npm run check && npm run build`. Manual: split right and below from a running terminal; new shell starts in the same cwd and takes focus; it is absent from the sidebar and from the tab list after restart; `exit` closes the pane; × kills it; closing the parent kills its ephemerals; split buttons disabled on a stopped terminal and hidden on a file tab; ten rapid clicks produce ten distinct panes.
+- [ ] **Step 5: Verify.** `npm run check && npm run build`. Manual: split right and below from a running terminal; new shell starts in the same cwd and takes focus; it is absent from the sidebar and all pane tab bars; `exit` closes the pane; closing the parent kills its ephemerals; split buttons disabled on a stopped terminal and hidden on a file tab; ten rapid clicks produce ten distinct panes.
   - Note: automated checks passed; manual pass pending, see `2026-11-28-terminal-splits-manual-pass.md`.
 - [x] **Step 6: Quit path.** Inspect `src-tauri/src/lib.rs`/`pty.rs` for how PTYs die when the app quits. If `eph-*` PTYs would survive, add a kill-all-PTYs hook on exit (the only allowed Rust change) with a `cargo test` covering it; otherwise note in the commit that none was needed. Run `cargo test --manifest-path src-tauri/Cargo.toml`.
 - [x] **Step 7: Commit** `feat: split buttons open ephemeral shells inside a tab`.
@@ -165,7 +165,7 @@
 - [x] **Step 1: Write failing tests** for `hitTestDropZone` on `{0,0,1000,600}`: `(500,300)` → `center`; `(10,300)` → `left`; `(990,300)` → `right`; `(500,10)` → `top`; `(500,590)` → `bottom`; `(5,5)` → `left` (nearest edge by normalised distance); `(250,300)` → `center` (boundary is exclusive).
 - [x] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
 - [x] **Step 5: Drag controller in the page** (pointer events only): drag starts after a 5 px move from `onTabPointerDown` (a plain click still selects); while dragging show a floating label and a highlight over the hovered pane (full pane rect for the zone, using `hitTestDropZone` against the pane rect relative to `.center-content`); `Escape` or releasing outside the centre cancels; release calls `dropTab(layout, ref, paneId, zone)`.
-- [ ] **Step 6: Verify** `npm run check && npm run build`, `npm run test:unit`. Manual: run `seq 1 500` in a terminal, drag it to each edge and the centre of another pane, then back — scrollback and the running process survive (no remount); a read-only tab can be dragged too; dragging the only tab of the only pane does nothing; sidebar click on a terminal in a non-focused pane focuses that pane; opening a file puts it in the focused pane.
+- [ ] **Step 6: Verify** `npm run check && npm run build`, `npm run test:unit`. Manual: run `seq 1 500` in a terminal, drag it to each edge and the centre of another pane, then back — scrollback and the running process survive (no remount); a read-only tab can be dragged too; dragging the only tab of the only pane does nothing; sidebar click on a terminal in a non-focused pane focuses that pane; opening a file/diff activates it in the pane of its associated persistent terminal, including when an ephemeral shell has focus.
   - Note: automated checks passed; manual pass pending, see `2026-11-28-terminal-splits-manual-pass.md`.
 - [x] **Step 7: Commit** `feat: drag tabs to split the central area`.
 
@@ -188,3 +188,14 @@
 
 - Spec coverage: model/reconcile (T1–2), per-pane tab bars, flat render, focus/active mapping, read-only tabs (T3), ephemerals, buttons, lifecycle, quit path (T4), dividers (T5), pointer-event drag (T6), docs (T7). Layout persistence and sidebar drag are non-goals.
 - Clarification of the spec: read-only viewers stay unmounted unless they are some pane's active tab (as today); only the flat, keyed placement is new, so layout changes do not remount them.
+
+## Follow-up: Ephemeral pane chrome and primary-terminal tabs
+
+**Goal:** Keep ephemeral shells out of pane tab bars, close them directly on `exit`, and ensure file/diff tabs open alongside their associated persistent terminal; active tab styling stays neutral across themes.
+
+- [x] Add `activateTabInPane` and route file/worktree-diff/commit-diff activation to the associated persistent terminal pane.
+- [x] Remove ephemeral tab and close-button rendering; show `+` only for panes containing persistent terminal tabs; use neutral active-tab colors.
+- [x] Add layout tests for retaining an ephemeral pane, collapsing an empty source pane, activation, and no-op cases; focused suite passes (48 tests).
+- [x] Verify with `npm run check`, `npm run test:unit`, and `npm run build`.
+- [ ] Complete the added manual GUI acceptance checklist.
+- [x] Record the behavior in the design spec, project status, and README changelog.

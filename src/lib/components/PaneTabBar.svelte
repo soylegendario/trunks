@@ -50,6 +50,7 @@
   }
 
   let active = $derived(items[activeIndex]);
+  let showNewTerminal = $derived(items.some((item) => item.kind === "terminal"));
   // Split buttons belong to terminals only; a stopped/restored terminal has no live shell to split.
   let showSplit = $derived(active?.kind === "terminal" || active?.kind === "ephemeral");
   let canSplit = $derived(
@@ -154,25 +155,13 @@
             title="Close">×</button
           >
         </div>
-      {:else}
-        <!-- svelte-ignore a11y_click_events_have_key_events -->
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="tab" class:active={i === activeIndex} onclick={() => onSelect(i)}>
-          <span class="tab-title">{item.title}</span>
-          <button
-            class="tab-close-btn"
-            onclick={(e) => {
-              e.stopPropagation();
-              onClose(item);
-            }}
-            title="Close shell">×</button
-          >
-        </div>
       {/if}
     {/each}
-    <button class="new-tab-btn" onclick={onNewTerminal} title="Open a new terminal in the selected worktree">
-      +
-    </button>
+    {#if showNewTerminal}
+      <button class="new-tab-btn" onclick={onNewTerminal} title="Open a new terminal in the selected worktree">
+        +
+      </button>
+    {/if}
   </div>
   {#if showSplit}
     <div class="split-actions">
@@ -251,15 +240,15 @@
 
   .tab.active {
     background-color: #11111b;
-    color: var(--accent-primary, #9448f8);
+    color: #cdd6f4;
     border-top: 2px solid var(--accent-primary, #9448f8);
     font-weight: 500;
   }
 
   /* Only reachable with more than one pane: the active tab of an unfocused pane is muted. */
   .tabs-bar:not(.focused) .tab.active {
-    color: #cdd6f4;
-    border-top-color: #585b70;
+    color: #a6adc8;
+    border-top-color: #45475a;
   }
 
   .tab.is-restored {

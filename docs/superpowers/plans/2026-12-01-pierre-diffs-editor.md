@@ -146,3 +146,13 @@
 - [x] Verify with `npm run check` (0 errors/warnings), `npm run test:unit` (166 tests), and `npm run build` (successful; Vite chunk-size and SvelteKit fallback warnings remain).
 - [ ] Manually verify tab-switch restoration for source and Markdown views, independent split offsets, and visible selection while editing.
 - [x] Record the behavior in the design spec, project status, and README changelog.
+
+## Follow-up: Keep file tabs with the primary terminal
+
+**Goal:** Ephemeral shells have no tab-bar entry or close button, `exit` closes their pane, and files/diffs activate in the pane of their associated persistent terminal with theme-neutral active styling.
+
+- [x] Add a pure layout operation and tests for activating an existing file tab in the persistent terminal's pane, retaining ephemeral shells and collapsing only an empty source pane.
+- [x] Route file, worktree diff, and commit diff opening through the primary-terminal pane; hide ephemeral tab chrome and show `+` only for panes containing persistent terminals.
+- [x] Update the terminal-split and editor design specs, manual acceptance checklist, project status, and README changelog.
+- [x] Verify with `npm run check`, `npm run test:unit`, and `npm run build`.
+- [ ] Complete the manual acceptance checks in `2026-11-28-terminal-splits-manual-pass.md`.

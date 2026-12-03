@@ -1,6 +1,6 @@
 # Terminal splits — design
 
-Date: 2026-11-28 · Status: draft, pending author approval
+Date: 2026-11-28 · Status: implementation follow-up requested 2026-12-03; manual GUI acceptance pending
 
 ## Intent and why
 
@@ -16,14 +16,16 @@ Both are the same feature underneath: a **layout tree** for the central area. Bu
 - Split the central area horizontally and vertically, nested to any depth.
 - Drag any central tab (terminal, file, diff, commit) onto an edge of a pane to split, or onto the middle of a pane to join it as that pane's tab.
 - Split buttons on the active terminal create an ephemeral shell in the same tab.
+- File, diff, and commit tabs activate in the pane of their associated persistent terminal, even when an ephemeral shell has focus.
 - Resizable dividers between panes.
+- Active tab highlighting uses neutral colors rather than the selected theme accent.
 - Existing terminals keep running while moved: no remount, no PTY restart, no scrollback loss.
 
 ## Non-goals
 
 - Mixing worktrees or projects in one layout. A layout belongs to exactly one worktree.
 - Persisting layouts across app restarts (first version; see Left to the builder).
-- Ephemeral split shells appearing in the sidebar, in the `tabs` SQLite table, or getting snapshots.
+- Ephemeral split shells appearing in the sidebar, a pane tab bar, or the `tabs` SQLite table, getting a close button, or receiving snapshots.
 - Any new Rust command, SQLite change or dependency.
 
 ## Anti-goals (a failure even if it works)
@@ -36,7 +38,7 @@ Both are the same feature underneath: a **layout tree** for the central area. Bu
 
 - Native cross-platform, including Windows. The HTML5 drag-and-drop API is unreliable inside the Tauri webview on Windows, so drag uses **pointer events**.
 - `AGENTS.md` principles: tab identity vs PTY, no phantom processes, Git remains the source of truth.
-- Today `+page.svelte` renders one `TerminalView` per tab, hidden with `display:none` when inactive, and only shows tabs of the selected worktree (`visibleTabs`). Read-only tabs (`fileTabs`) render as an overlay above the terminal.
+- Today `+page.svelte` renders one `TerminalView` per tab, hidden with `display:none` when inactive, and only shows tabs of the selected worktree (`visibleTabs`). Read-only tabs (`fileTabs`) render as pane tabs alongside their associated persistent terminal.
 - `pty_create` already takes an arbitrary string id, so ephemeral PTYs need no backend change.
 
 ## Approaches considered
@@ -62,7 +64,7 @@ Chosen by the author: option 2.
 - Created by the split buttons on the active terminal; the new shell inherits that terminal's cwd and **takes keyboard focus immediately** (decided by the author: the shell is for a quick command, and the original terminal stays visible beside it).
 - Belongs to its parent tab: stored as `ephemerals: { id, session }[]` keyed by parent tab id; PTY id `eph-<parentId>-<n>`.
 - Not in `tabs`, not in the sidebar, no snapshots, not persisted.
-- `exit` in the shell closes its pane. Closing the parent tab (or its worktree/project) destroys its ephemerals. Closing the app kills them like any other PTY.
+- `exit` in the shell closes its pane immediately; it has no pane-tab title or manual close button. The `+` action appears only in panes containing a persistent terminal tab. Closing the parent tab (or its worktree/project) destroys its ephemerals. Closing the app kills them like any other PTY.
 - Rendered as extra leaves in the parent's pane group, split from the parent in the requested direction.
 
 ### Rendering
@@ -79,20 +81,21 @@ Chosen by the author: option 2.
 ### Interaction with existing code
 
 - Sidebar still lists only real tabs; clicking a terminal focuses its pane and activates its tab.
-- The read-only file overlay becomes a pane tab rather than an overlay above the terminal.
+- Read-only file/diff/commit tabs are pane tabs in the pane of their associated persistent terminal, not whichever ephemeral pane happens to be focused.
 - `visibleTabs` / worktree filtering is kept: switching worktree swaps the layout.
+- Active tab text stays neutral while its top indicator uses the selected accent theme; active tabs in unfocused panes remain muted.
 
 ## Calls made while writing this design (not yet confirmed by the author)
 
 Marked as the designer's calls so the author can check them.
 
-- **Ephemerals in the tree.** An ephemeral shell is a `PaneTab` of kind `ephemeral { parentId }` placed in its own new `Pane` by the split. It has no drag handle in v1. If the parent tab is moved to another pane, its ephemerals stay where they are. They are always visible (they are not hidden when the parent is not the active tab of its pane). They die when the parent closes, on `exit`, or when their pane close button is used (which kills the PTY).
-- **Per-pane tab bars.** Each pane has its own tab bar (VS Code style). The current central tab bar becomes the bar of the root pane. Drag handles are the pane tab headers only; dragging from the sidebar is out of scope. "Restore single pane" simply means that when the last split collapses, the layout is a single `Pane`.
-- **Focus and active state.** One pane is the focused pane. `activeTabId` is the active tab of the focused pane. A newly opened file/diff/commit tab goes into the focused pane. A sidebar click on a terminal focuses the pane that holds it and activates the tab.
+- **Ephemerals in the tree.** An ephemeral shell is a `PaneTab` of kind `ephemeral { parentId }` placed in its own new `Pane` by the split. It has no tab-bar rendering, drag handle, or close button in v1. If the parent tab is moved to another pane, its ephemerals stay where they are. They are always visible (they are not hidden when the parent is not the active tab of its pane). They die when the parent closes or on `exit`.
+- **Per-pane tab bars.** Each pane has its own tab bar (VS Code style). The current central tab bar becomes the bar of the root pane. Drag handles are the pane tab headers only; dragging from the sidebar is out of scope. Ephemerals do not render as tab headers, and `+` appears only in panes with persistent terminal tabs. "Restore single pane" simply means that when the last split collapses, the layout is a single `Pane`.
+- **Focus and active state.** One pane is the focused pane. `activeTabId` is the active tab of the focused pane, or the persistent parent when an ephemeral is active. A newly opened file/diff/commit tab activates in the pane holding that associated persistent terminal, not an ephemeral-only pane. A sidebar click on a terminal focuses the pane that holds it and activates the tab.
 - **Reconciliation.** `reconcileLayout(tree, visibleTabIds)` (pure, tested) runs whenever tabs are created, closed or restored. It appends missing tabs to the focused pane and removes tabs that no longer exist, preserving the "every visible tab is in exactly one pane" invariant.
 - **Read-only tabs.** File/diff/commit viewers are also rendered in the flat absolutely-positioned list, so no tab type is ever reparented and viewer scroll state is preserved.
 - **Split buttons.** Shown only on running terminal tabs; disabled on stopped/restored ones (no PTY, no cwd to inherit) and not shown on read-only tabs. The existing pane is side `a`; the new shell is side `b` (right or below). Pressing the buttons on an ephemeral creates another ephemeral of the same parent (flat, never nested), inheriting the parent's cwd.
-- **Ephemeral lifecycle.** If the parent's own PTY exits, its ephemerals keep running until closed. Ephemerals are excluded from snapshots. Ids are `eph-<parentId>-<monotonic counter>`, and since they are never restored there is no collision after restart. The builder must verify that the existing quit/cleanup path kills `eph-*` PTYs and add the hook if it does not.
+- **Ephemeral lifecycle.** If the parent's own PTY exits, its ephemerals keep running until they exit or the parent tab closes. Ephemerals are excluded from snapshots. Ids are `eph-<parentId>-<monotonic counter>`, and since they are never restored there is no collision after restart. The builder must verify that the existing quit/cleanup path kills `eph-*` PTYs and add the hook if it does not.
 
 ## Left to the builder
 - Exact component split and file names; visual style of dividers and drop overlay (follow the existing Catppuccin-based CSS and theme variables).

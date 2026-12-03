@@ -188,6 +188,7 @@ Trunks has no versioned releases yet, so entries are grouped by date (newest fir
 
 ### 2026-12-03
 
+- **Keep ephemeral split shells out of tab bars.** Ephemeral shells have no tab or close button, their pane closes on `exit`, and the `+` action stays with persistent terminal tabs. File and diff tabs now open in the pane of their associated primary terminal; active tab text stays neutral while its top indicator uses the selected theme accent.
 - **Keep file-view position and show editor selections.** File tabs restore code and Markdown preview scroll positions when revisited (including independent positions in split mode); selected text is now highlighted in edit mode. Scroll positions last only for the current app session.
 - **Prevent accidental dialog dismissal.** Settings, Add Project, Create Worktree, and removal dialogs now stay open when clicking outside; use their explicit close/cancel actions or Escape to dismiss them.
 - **Reuse diff tabs.** Opening another worktree or commit diff now replaces the diff already open for that worktree, instead of adding another diff tab; regular file tabs remain independent.
@@ -206,7 +207,7 @@ Trunks has no versioned releases yet, so entries are grouped by date (newest fir
 
 ### 2026-11-30
 
-- **Terminal splits.** Drag a tab to the edge of the central area to split it into panes, or to the centre of a pane to join it; each pane has its own tab bar and the dividers between panes are resizable. Split buttons on a running terminal open an extra shell in the same tab (same working directory, not listed in the sidebar, no snapshots; it closes on `exit` or with its x button, and with its parent terminal). Layouts are kept per worktree but are not restored after restarting Trunks. Two behaviour changes: tabs now appear in the order they were opened (terminals and file tabs interleaved), and closing the active terminal selects its neighbour in the same pane.
+- **Terminal splits.** Drag a tab to the edge of the central area to split it into panes, or to the centre of a pane to join it; each pane has its own tab bar and the dividers between panes are resizable. Split buttons on a running terminal open an extra shell in the same tab (same working directory, not listed in the sidebar or tab bar, no snapshots; its pane closes on `exit`, and it is killed with its parent terminal). The `+` action stays with panes containing persistent terminal tabs. Layouts are kept per worktree but are not restored after restarting Trunks. Two behaviour changes: tabs now appear in the order they were opened (terminals and file tabs interleaved), and closing the active terminal selects its neighbour in the same pane.
  
 ### 2026-11-28
 

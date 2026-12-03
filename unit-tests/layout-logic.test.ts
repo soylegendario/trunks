@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import {
   DIVIDER,
   activateTab,
+  activateTabInPane,
   addEphemeral,
   closeTab,
   dropTab,
   focusPane,
+  findPane,
   hitTestDropZone,
   paneDropZone,
   reconcileLayout,
@@ -24,6 +26,7 @@ import {
 } from "../src/lib/layout-logic.ts";
 
 const t = (id: string) => ({ kind: "terminal" as const, id });
+const f = (id: string) => ({ kind: "file" as const, id });
 const pane = (id: string, ids: string[], activeIndex = 0): Pane => ({
   type: "pane",
   id,
@@ -198,6 +201,41 @@ test("activateTab focuses the holding pane and sets activeIndex; no-ops keep ide
   assert.equal(((r.root as Split).a as Pane).activeIndex, 0);
   assert.strictEqual(activateTab(r, "a"), r);
   assert.strictEqual(activateTab(l, "zzz"), l);
+});
+
+test("activateTabInPane moves a file out of an ephemeral pane and activates it with its primary terminal", () => {
+  const layout = addEphemeral(
+    createLayout([t("main")]),
+    "main",
+    { kind: "ephemeral", id: "eph-main-1", parentId: "main" },
+    "row"
+  );
+  const withFile = reconcileLayout(layout, [t("main"), f("file-1"), {
+    kind: "ephemeral",
+    id: "eph-main-1",
+    parentId: "main",
+  }]);
+
+  const result = activateTabInPane(withFile, "file-1", "p1");
+  const mainPane = findPane(result, "main");
+  const ephemeralPane = findPane(result, "eph-main-1");
+
+  assert.ok(mainPane);
+  assert.ok(ephemeralPane);
+  assert.deepEqual(mainPane.tabs.map((tab) => tab.id), ["main", "file-1"]);
+  assert.equal(mainPane.activeIndex, 1);
+  assert.deepEqual(ephemeralPane.tabs.map((tab) => tab.id), ["eph-main-1"]);
+  assert.equal(result.focusedPaneId, mainPane.id);
+});
+
+test("activateTabInPane collapses the old pane and preserves identity for no-op cases", () => {
+  const withFilePane = dropTab(createLayout([t("main"), f("file-1")]), f("file-1"), "p1", "right");
+  const result = activateTabInPane(withFilePane, "file-1", "p1");
+
+  assert.equal(result.root.type, "pane");
+  assert.strictEqual(activateTabInPane(result, "file-1", "p1"), result);
+  assert.strictEqual(activateTabInPane(result, "missing", "p1"), result);
+  assert.strictEqual(activateTabInPane(result, "file-1", "missing"), result);
 });
 
 test("focusPane changes focus; same or unknown pane returns same object", () => {

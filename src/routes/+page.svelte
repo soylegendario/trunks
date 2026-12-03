@@ -43,6 +43,7 @@
   import { commitTabId, commitTabTitle, fileTabId, findOpenDiffTab, type FileTab } from "$lib/center-tab-logic";
   import {
     activateTab,
+    activateTabInPane,
     activeRef,
     addEphemeral,
     closeTab as closeLayoutTab,
@@ -103,14 +104,14 @@
       fileTabs = fileTabs.map((file) =>
         file.id === reusableDiff.id ? { id: reusableDiff.id, worktreePath: wt, path, mode, cached } : file
       );
-      activate(reusableDiff.id);
+      activateFileTab(reusableDiff.id);
       return;
     }
     const id = fileTabId(wt, mode, cached, path);
     if (!fileTabs.some((f) => f.id === id)) {
       fileTabs = [...fileTabs, { id, worktreePath: wt, path, mode, cached }];
     }
-    activate(id);
+    activateFileTab(id);
   }
 
   function openCommitTab(oid: string, shortHash: string, subject: string) {
@@ -125,7 +126,7 @@
           ? { id: reusableDiff.id, worktreePath: wt, path: title, mode: "commit", cached: false, oid, title }
           : file
       );
-      activate(reusableDiff.id);
+      activateFileTab(reusableDiff.id);
       return;
     }
     const id = commitTabId(wt, oid);
@@ -133,7 +134,7 @@
       const title = commitTabTitle(shortHash, subject);
       fileTabs = [...fileTabs, { id, worktreePath: wt, path: title, mode: "commit", cached: false, oid, title }];
     }
-    activate(id);
+    activateFileTab(id);
   }
 
   function closeFileTab(id: string) {
@@ -253,6 +254,23 @@
   /** Activates a tab that may have been created in this same tick (before the reconcile effect ran). */
   function activate(id: string) {
     commitLayout(activateTab(reconcileLayout(layout, validRefs), id));
+  }
+
+  function activateFileTab(id: string) {
+    const active = activeRef(layout);
+    const terminalId = active?.kind === "terminal"
+      ? active.id
+      : active?.kind === "ephemeral"
+        ? active.parentId
+        : activeTabId;
+    const primaryId = visibleTabs.some((tab) => tab.id === terminalId) ? terminalId : "";
+    const reconciled = reconcileLayout(layout, validRefs);
+    const primaryPane = primaryId ? findPane(reconciled, primaryId) : null;
+    commitLayout(
+      primaryPane
+        ? activateTabInPane(reconciled, id, primaryPane.id)
+        : activateTab(reconciled, id)
+    );
   }
 
   $effect(() => {

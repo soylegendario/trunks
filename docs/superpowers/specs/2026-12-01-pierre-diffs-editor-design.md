@@ -57,6 +57,8 @@ When opening a worktree or commit diff, reuse the existing diff tab for the sele
 
 When a file tab loses focus, retain its code and Markdown preview scroll offsets in page memory keyed by tab identity, restoring them when that tab becomes active again. Keep code and Markdown offsets independent in split mode; do not persist them across application restarts. Text selection in Pierre's file editor must have a visible highlight.
 
+When a file, worktree diff, or commit diff is opened, activate it in the pane of its associated persistent terminal, even if an ephemeral shell currently has focus. Active tab highlighting uses neutral colors rather than the selected theme accent.
+
 Editing APIs should load only when an eligible file tab enters edit mode. A binary file, invalid UTF-8 content, oversized file, unsupported file, or failed eligibility check remains non-editable. A read-only view may continue to display replacement-decoded text if that matches current behavior, but it must never be treated as the original bytes for saving.
 
 Provide an explicit Save action and a clear dirty indicator. A failed or conflicting save leaves the user's draft intact. On conflict, the user may explicitly switch to the external version or keep the draft by rebasing it onto the observed external revision; keeping the draft does not write it, and a separate Save is still required. Closing a dirty file tab or normally closing the application offers a chance to cancel; a forced close or crash can lose in-memory drafts and must not be described as recoverable.
@@ -140,6 +142,7 @@ git_write_file(worktree_path, file_path, content, expected_revision)
 - **AC-PDE-10 — Diff tab reuse:** Opening a worktree diff or commit diff reuses the already-open diff tab for the selected worktree; regular file tabs and tabs belonging to other worktrees remain unchanged.
 - **AC-PDE-11 — File-view scroll continuity:** Switching away from a file tab and back restores its code and Markdown preview scroll positions during the current app session, including independent positions in split mode; offsets are not recovered after restart.
 - **AC-PDE-12 — Editor selection visibility:** Selecting text in Pierre edit mode displays a visible selection highlight.
+- **AC-PDE-13 — Primary-terminal placement:** Opening a file, worktree diff, or commit diff activates it in the pane of its associated persistent terminal, even while an ephemeral shell is focused; active tab highlighting remains neutral across themes.
 
 ## Risks and mitigations
 

@@ -19,8 +19,8 @@ Run with `npm run tauri dev`. Not yet performed (agents cannot run the Tauri GUI
 ## Task 4: split buttons and ephemeral shells
 
 - [ ] Split right and below from a running terminal: the new shell starts in the same cwd and takes keyboard focus.
-- [ ] The ephemeral is absent from the sidebar and from the tab list after restart.
-- [ ] `exit` closes the pane; the x button kills the shell.
+- [ ] The ephemeral is absent from the sidebar and every pane tab bar, including after switching worktrees; it has no `×` close button.
+- [ ] `exit` closes the shell pane immediately; the `+` action is absent from an ephemeral-only pane and available beside its persistent terminal.
 - [ ] Closing the parent terminal kills its ephemerals.
 - [ ] Split buttons are disabled on a stopped terminal and hidden on a file tab.
 
@@ -35,12 +35,18 @@ Run with `npm run tauri dev`. Not yet performed (agents cannot run the Tauri GUI
 - [ ] While dragging, the drop highlight and floating label are visible above xterm panes.
 - [ ] The highlight is also visible above the 4 px dividers, and releasing over a divider gap simply cancels the drop.
 - [ ] Dragging the only tab of the only pane does nothing.
-- [ ] Sidebar click on a terminal in a non-focused pane focuses that pane; opening a file puts it in the focused pane.
+- [ ] Sidebar click on a terminal in a non-focused pane focuses that pane; opening a file or diff while an ephemeral is focused activates the viewer in its associated persistent terminal's pane.
 - [ ] Dropping a tab on another pane's tab bar joins that pane (no top split).
-- [ ] `+` in an unfocused pane's bar opens the new terminal in THAT pane.
+- [ ] `+` appears only in panes with persistent terminal tabs; it opens the new terminal in that pane.
 - [ ] With no worktree selected and ephemerals open in other worktrees, no stray "shell" tabs appear.
-- [ ] Rapid split then immediate × (or closing the parent) leaves no orphan shell (`ps`).
+- [ ] Rapid split then immediate `exit` (or closing the parent) leaves no orphan shell (`ps`).
 
 ## Task 7: quit
 
 - [ ] Quit the app with ephemerals open, then run `ps`: no stray shell processes remain.
+
+## Follow-up acceptance (2026-12-03)
+
+- [ ] An ephemeral shell has no tab title, tab close control, or `+` control in its pane; `exit` closes it directly.
+- [ ] File, worktree diff, and commit diff tabs open in the pane of their associated persistent terminal even when an ephemeral shell has focus.
+- [ ] Active tab text remains neutral while its top indicator uses each selectable theme accent; active tabs in unfocused panes remain muted.
