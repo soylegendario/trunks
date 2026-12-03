@@ -27,6 +27,12 @@
     type FileDraft,
     type FileDraftsByTab,
   } from "$lib/file-draft-logic";
+  import {
+    updateFileScrollPosition as rememberFileScrollPosition,
+    type FileScrollArea,
+    type FileScrollOffset,
+    type FileScrollPositions,
+  } from "$lib/file-view-logic";
   import TerminalView from "$lib/TerminalView.svelte";
   import WorktreeList from "$lib/components/WorktreeList.svelte";
   import InspectorPanel from "$lib/components/InspectorPanel.svelte";
@@ -34,9 +40,10 @@
   import CommitDiffViewer from "$lib/components/CommitDiffViewer.svelte";
   import SplitDividers from "$lib/components/SplitDividers.svelte";
   import PaneTabBar, { paneBarItemId, type PaneBarItem } from "$lib/components/PaneTabBar.svelte";
-  import { commitTabId, commitTabTitle, fileTabId, type FileTab } from "$lib/center-tab-logic";
+  import { commitTabId, commitTabTitle, fileTabId, findOpenDiffTab, type FileTab } from "$lib/center-tab-logic";
   import {
     activateTab,
+    activateTabInPane,
     activeRef,
     addEphemeral,
     closeTab as closeLayoutTab,
@@ -64,6 +71,7 @@
   // File/diff tabs and drafts remain in memory; drafts are keyed by stable file-tab identity.
   let fileTabs = $state<FileTab[]>([]);
   let fileDrafts = $state<FileDraftsByTab>({});
+  let fileScrollPositions = $state<Record<string, FileScrollPositions>>({});
   let activeFileId = $state("");
   let visibleFileTabs = $derived(
     fileTabs.filter((f) => f.worktreePath === projectStore.selectedWorktreePath)
@@ -74,25 +82,59 @@
     fileDrafts = draft ? setFileDraft(fileDrafts, id, draft) : removeFileDraft(fileDrafts, id);
   }
 
+  function updateFileScroll(id: string, area: FileScrollArea, offset: FileScrollOffset) {
+    const current = fileScrollPositions[id] ?? {};
+    const next = rememberFileScrollPosition(current, area, offset);
+    if (next !== current) fileScrollPositions = { ...fileScrollPositions, [id]: next };
+  }
+
+  function clearFileScroll(id: string) {
+    if (!(id in fileScrollPositions)) return;
+    const next = { ...fileScrollPositions };
+    delete next[id];
+    fileScrollPositions = next;
+  }
+
   function openFileTab(path: string, mode: "file" | "diff", cached: boolean) {
     const wt = projectStore.selectedWorktreePath;
     if (!wt) return;
+    const reusableDiff = mode === "diff" ? findOpenDiffTab(fileTabs, wt) : undefined;
+    if (reusableDiff) {
+      clearFileScroll(reusableDiff.id);
+      fileTabs = fileTabs.map((file) =>
+        file.id === reusableDiff.id ? { id: reusableDiff.id, worktreePath: wt, path, mode, cached } : file
+      );
+      activateFileTab(reusableDiff.id);
+      return;
+    }
     const id = fileTabId(wt, mode, cached, path);
     if (!fileTabs.some((f) => f.id === id)) {
       fileTabs = [...fileTabs, { id, worktreePath: wt, path, mode, cached }];
     }
-    activate(id);
+    activateFileTab(id);
   }
 
   function openCommitTab(oid: string, shortHash: string, subject: string) {
     const wt = projectStore.selectedWorktreePath;
     if (!wt) return;
+    const reusableDiff = findOpenDiffTab(fileTabs, wt);
+    if (reusableDiff) {
+      clearFileScroll(reusableDiff.id);
+      const title = commitTabTitle(shortHash, subject);
+      fileTabs = fileTabs.map((file) =>
+        file.id === reusableDiff.id
+          ? { id: reusableDiff.id, worktreePath: wt, path: title, mode: "commit", cached: false, oid, title }
+          : file
+      );
+      activateFileTab(reusableDiff.id);
+      return;
+    }
     const id = commitTabId(wt, oid);
     if (!fileTabs.some((f) => f.id === id)) {
       const title = commitTabTitle(shortHash, subject);
       fileTabs = [...fileTabs, { id, worktreePath: wt, path: title, mode: "commit", cached: false, oid, title }];
     }
-    activate(id);
+    activateFileTab(id);
   }
 
   function closeFileTab(id: string) {
@@ -110,6 +152,7 @@
       !!holder && holder.id === layout.focusedPaneId && holder.tabs[holder.activeIndex]?.id === id;
     fileTabs = fileTabs.filter((f) => f.id !== id);
     updateFileDraft(id, null);
+    clearFileScroll(id);
     let next = closeLayoutTab(layout, id);
     // As before: closing the focused read-only tab returns to the terminal underneath it, but only
     // when that terminal sits in the same pane.
@@ -211,6 +254,23 @@
   /** Activates a tab that may have been created in this same tick (before the reconcile effect ran). */
   function activate(id: string) {
     commitLayout(activateTab(reconcileLayout(layout, validRefs), id));
+  }
+
+  function activateFileTab(id: string) {
+    const active = activeRef(layout);
+    const terminalId = active?.kind === "terminal"
+      ? active.id
+      : active?.kind === "ephemeral"
+        ? active.parentId
+        : activeTabId;
+    const primaryId = visibleTabs.some((tab) => tab.id === terminalId) ? terminalId : "";
+    const reconciled = reconcileLayout(layout, validRefs);
+    const primaryPane = primaryId ? findPane(reconciled, primaryId) : null;
+    commitLayout(
+      primaryPane
+        ? activateTabInPane(reconciled, id, primaryPane.id)
+        : activateTab(reconciled, id)
+    );
   }
 
   $effect(() => {
@@ -1013,6 +1073,8 @@
                 cached={file.cached}
                 draft={fileDrafts[file.id] ?? null}
                 onDraftChange={(draft) => updateFileDraft(file.id, draft)}
+                scrollPositions={fileScrollPositions[file.id] ?? {}}
+                onScrollPositionChange={(area, scrollTop) => updateFileScroll(file.id, area, scrollTop)}
               />
             {/if}
           </div>

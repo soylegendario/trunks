@@ -254,6 +254,13 @@ describe("worktree path helpers", () => {
     assert.equal(suggestedWorktreePath("C:\\work\\repo", "feat/x"), "C:\\work\\repo\\.worktrees\\feat-x");
   });
 
+  it("normalizes a slash-prefixed Windows drive path", () => {
+    assert.equal(
+      suggestedWorktreePath("//C:\\work\\repo", "feat/x"),
+      "C:\\work\\repo\\.worktrees\\feat-x"
+    );
+  });
+
   it("returns an empty suggestion for a blank branch", () => {
     assert.equal(suggestedWorktreePath("/r", "  "), "");
     assert.equal(worktreePathInContainer("/c", ""), "");

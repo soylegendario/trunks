@@ -26,3 +26,9 @@ export type FileTab = {
   oid?: string;
   title?: string;
 };
+
+export function findOpenDiffTab(tabs: readonly FileTab[], worktreePath: string): FileTab | undefined {
+  return tabs.find(
+    (tab) => tab.worktreePath === worktreePath && (tab.mode === "diff" || tab.mode === "commit")
+  );
+}

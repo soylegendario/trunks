@@ -228,6 +228,25 @@ export function activateTab(layout: Layout, tabId: string): Layout {
   return { ...layout, root, focusedPaneId: holder.id };
 }
 
+/** Moves an existing tab to `paneId` and activates it, collapsing its previous pane if emptied. */
+export function activateTabInPane(layout: Layout, tabId: string, paneId: string): Layout {
+  const holder = paneHolding(layout.root, tabId);
+  const movingTab = holder?.tabs.find((tab) => tab.id === tabId);
+  const target = panesOf(layout.root).find((p) => p.id === paneId);
+  if (!holder || !movingTab || !target) return layout;
+  if (holder.id === target.id) return activateTab(layout, tabId);
+
+  const removed = removeTabAndCollapse(layout, tabId);
+  const destination = panesOf(removed.root).find((p) => p.id === paneId);
+  if (!destination) return layout;
+  const root = mapPane(removed.root, paneId, (p) => ({
+    ...p,
+    tabs: [...p.tabs, movingTab],
+    activeIndex: p.tabs.length,
+  }));
+  return { ...removed, root, focusedPaneId: paneId };
+}
+
 export function focusPane(layout: Layout, paneId: string): Layout {
   if (layout.focusedPaneId === paneId) return layout;
   if (!panesOf(layout.root).some((p) => p.id === paneId)) return layout;

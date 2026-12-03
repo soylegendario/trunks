@@ -119,3 +119,57 @@
 - [x] Run `npm run check && npm run build`, `npm run test:unit`, and `cargo test --manifest-path src-tauri/Cargo.toml` for the completed implementation.
 - [ ] Complete manual checks for Pierre rendering, Tauri workers, Markdown modes, tab/draft lifecycle, conflict handling, and read-only diffs.
 - [ ] Update `AGENTS.md` status and add a `README.md` Changelog entry only when a user-facing capability is actually incorporated, following repository guidelines.
+
+## Follow-up: Reuse the open diff tab
+
+**Goal:** Opening a worktree or commit diff reuses the selected worktree's existing diff tab, preserving its identity and pane; regular file tabs and other worktrees remain independent.
+
+- [x] Add a pure diff-tab selector with coverage for file/commit diff reuse, regular-file exclusion, and worktree isolation.
+- [x] Update both file-diff and commit-diff opening paths to replace the existing tab's content and activate it.
+- [x] Verify with `npm run check` (0 errors/warnings), `npm run test:unit` (164 tests), and `npm run build` (successful; Vite chunk-size and SvelteKit fallback warnings remain).
+- [x] Record the behavior in the design spec, project status, and README changelog.
+
+## Follow-up: Prevent accidental modal dismissal
+
+**Goal:** Clicking outside an open dialog does not close it or discard entered values; explicit close/cancel controls and Escape retain their existing behavior.
+
+- [x] Remove backdrop-click dismissal from Add Project, Create Worktree, Settings, Remove Project, and Remove Worktree dialogs.
+- [x] Verify with `npm run check`, `npm run test:unit`, `npm run build`, and `git diff --check`.
+- [x] Record the behavior in project status and the README changelog.
+
+## Follow-up: Preserve file scroll and highlight selections
+
+**Goal:** A file tab restores its code and Markdown preview scroll offsets when revisited in the same app session, while selected text is visibly highlighted in Pierre edit mode.
+
+- [x] Keep code and Markdown scroll offsets separately in page memory keyed by file-tab identity; clear them when a tab closes or its diff content is replaced.
+- [x] Restore offsets for source files, diffs, and Markdown preview/split views, and add visible selection styling to Pierre's file surface.
+- [x] Verify with `npm run check` (0 errors/warnings), `npm run test:unit` (166 tests), and `npm run build` (successful; Vite chunk-size and SvelteKit fallback warnings remain).
+- [ ] Manually verify tab-switch restoration for source and Markdown views, independent split offsets, and visible selection while editing.
+- [x] Record the behavior in the design spec, project status, and README changelog.
+
+## Follow-up: Keep file tabs with the primary terminal
+
+**Goal:** Ephemeral shells have no tab-bar entry or close button, `exit` closes their pane, and files/diffs activate in the pane of their associated persistent terminal with theme-neutral active styling.
+
+- [x] Add a pure layout operation and tests for activating an existing file tab in the persistent terminal's pane, retaining ephemeral shells and collapsing only an empty source pane.
+- [x] Route file, worktree diff, and commit diff opening through the primary-terminal pane; hide ephemeral tab chrome and show `+` only for panes containing persistent terminals.
+- [x] Update the terminal-split and editor design specs, manual acceptance checklist, project status, and README changelog.
+- [x] Verify with `npm run check`, `npm run test:unit`, and `npm run build`.
+- [ ] Complete the manual acceptance checks in `2026-11-28-terminal-splits-manual-pass.md`.
+
+## Follow-up: Show folder icons in Git status
+
+**Goal:** Directory rows in the Git status view use the same open/closed folder icons as the Files tree.
+
+- [x] Add matching folder icons to staged and unstaged directory rows without changing Git status colors or expand/collapse behavior.
+- [x] Record the user-facing change in `AGENTS.md` and the README changelog.
+- [x] Verify with `npm run check` (0 errors/warnings), `npm run build`, and `npm run test:unit` (168 tests); the build reports only the existing large-chunk warning.
+
+## Follow-up: Create worktrees from remote-only branches
+
+**Goal:** Selecting a remote-tracking branch without a local counterpart creates a local branch that tracks it in the new worktree, without changing the branch checked out in the primary or other worktrees.
+
+- [x] Resolve remote branch names using configured remotes and create the local tracking branch as part of `git worktree add`; use a local counterpart if one already exists.
+- [x] Add integration coverage for the attached branch, upstream, and unchanged primary/sibling worktrees.
+- [x] Update `docs/spec.md`, `AGENTS.md`, and the README changelog.
+- [x] Verify with the focused integration test, `cargo check`, `cargo test` (120), `npm run check` (0 warnings), `npm run build`, and `npm run test:unit` (168); only the existing large-chunk build warning remains.

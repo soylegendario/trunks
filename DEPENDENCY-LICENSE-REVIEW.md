@@ -4,9 +4,9 @@ This is a preliminary manifest and lockfile review of `package.json`, `package-l
 
 ## Compatible licenses observed
 
-- The direct JavaScript runtime dependencies (`@tauri-apps/api`, `@tauri-apps/plugin-opener`, `@xterm/xterm`, and `@xterm/addon-fit`) declare MIT or MIT/Apache-2.0 alternatives.
+- The direct JavaScript runtime dependencies (`@tauri-apps/api`, `@tauri-apps/plugin-clipboard-manager`, `@tauri-apps/plugin-opener`, `@xterm/xterm`, and `@xterm/addon-fit`) declare MIT or MIT/Apache-2.0 alternatives.
 - The direct JavaScript development tools (`@sveltejs/adapter-static`, `@sveltejs/kit`, `@sveltejs/vite-plugin-svelte`, `@tauri-apps/cli`, `svelte`, `svelte-check`, `typescript`, and `vite`) declare MIT or Apache-2.0 terms.
-- The direct Rust dependencies (`tauri`, `tauri-plugin-opener`, `portable-pty`, `rusqlite`, `serde`, `serde_json`, `sha2`, `tempfile`, and `tokio`) use permissive MIT and/or Apache-2.0 terms. Apache-2.0 is compatible with GPL v3.
+- The direct Rust dependencies (`tauri`, `tauri-plugin-clipboard-manager`, `tauri-plugin-opener`, `portable-pty`, `rusqlite`, `serde`, `serde_json`, `sha2`, `tempfile`, and `tokio`) use permissive MIT and/or Apache-2.0 terms. Apache-2.0 is compatible with GPL v3.
 - The reviewed transitive dependency metadata primarily declares MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, or Unlicense terms, which do not present an apparent GPL v3 compatibility conflict.
 
 ## Addition (M3)
@@ -26,6 +26,11 @@ This is a preliminary manifest and lockfile review of `package.json`, `package-l
 - Added direct Rust dependencies `sha2` 0.11.1 and `tempfile` 3.27.0; both declare `MIT OR Apache-2.0` and are compatible with this GPL-3.0-only project. Metadata was checked with `cargo info`.
 - `sha2` computes opaque revisions over original bytes; it was already present transitively through `tauri-codegen`. `tempfile` creates a securely named sibling file; replacement uses `std::fs::rename` rather than `NamedTempFile::persist` so the target follows the platform's standard rename operation.
 - Save behavior has been tested on macOS only. Windows/Linux and network filesystem semantics remain unverified; this is not a cross-platform acceptance claim.
+
+## Addition (native clipboard)
+
+- Added `@tauri-apps/plugin-clipboard-manager` 2.5.0 and `tauri-plugin-clipboard-manager` 2.5.0, both declaring MIT or Apache-2.0 licensing. The app enables only text read/write permissions for the main window; image and HTML clipboard permissions remain disabled.
+- The clipboard API is used only for Windows terminal Ctrl+C/Ctrl+V handling. Native Windows GUI behavior remains to be manually verified.
 
 ## Requires verification
 

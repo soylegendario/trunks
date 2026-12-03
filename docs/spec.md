@@ -25,6 +25,8 @@ Requirements marked **P0** are foundational. **P1** means useful follow-on scope
 - Discover worktrees by querying Git; Git remains the source of truth.
 - Show each worktree path and its branch when one is associated.
 - Create a worktree from an existing or new branch, with destination and branch validation.
+- Generate the suggested destination with consistent path separators and without stray leading slashes before Windows drive roots.
+- When the selected branch exists only as a remote-tracking branch, create a local branch that tracks it in the new worktree without switching the primary or any other existing worktree.
 - Make destructive worktree removal an explicit, guarded action; it must never silently delete user files.
 - Reflect worktree changes made outside the application when refreshed or revisited.
 
@@ -32,6 +34,7 @@ Requirements marked **P0** are foundational. **P1** means useful follow-on scope
 
 - Start the platform's configured shell in the selected worktree directory.
 - Support interactive input/output, common ANSI behavior, resize events, scrollback, copy, and paste.
+- On Windows, Ctrl+C copies selected terminal text and sends an interrupt when there is no selection; Ctrl+V pastes plain text from the native clipboard.
 - Support multiple independent sessions and interactive CLI/TUI programs.
 - Resizing the terminal area must update the PTY dimensions without restarting its process.
 - Terminal output or a slow command must not block workspace navigation or the UI thread.

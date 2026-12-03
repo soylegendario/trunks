@@ -1,20 +1,26 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { WorkerPoolManager } from "@pierre/diffs/worker";
+  import type { FileScrollOffset } from "$lib/file-view-logic";
 
   let {
     diff,
     file,
     editFile = false,
     onFileChange,
+    scrollPosition = { top: 0, left: 0 },
+    onScrollPositionChange,
   }: {
     diff?: string;
     file?: { name: string; contents: string };
     editFile?: boolean;
     onFileChange?: (content: string) => void;
+    scrollPosition?: FileScrollOffset;
+    onScrollPositionChange?: (position: FileScrollOffset) => void;
   } = $props();
 
   let host: HTMLDivElement;
+  let scrollContainer = $state<HTMLDivElement | null>(null);
   let ready = $state(false);
   let fallbackText = $state<string | null>(null);
   let FileDiffClass: typeof import("@pierre/diffs").FileDiff | undefined;
@@ -130,6 +136,10 @@
         {
           theme: "trunks-diff",
           disableFileHeader: true,
+          unsafeCSS: `::selection {
+            background-color: color-mix(in srgb, var(--accent-primary, #9161d4) 45%, transparent) !important;
+            color: #fff !important;
+          }`,
           onEditChange: (event) => onFileChange?.(event.file.contents),
           onEditComplete: (event) => {
             event.file.cacheKey = `trunks-file-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -216,9 +226,23 @@
       void startEditing();
     }
   });
+
+  $effect(() => {
+    const container = scrollContainer;
+    const position = scrollPosition;
+    if (!container) return;
+    if (container.scrollTop !== position.top) container.scrollTop = position.top;
+    if (container.scrollLeft !== position.left) container.scrollLeft = position.left;
+  });
+
+  function handleScroll() {
+    if (scrollContainer) {
+      onScrollPositionChange?.({ top: scrollContainer.scrollTop, left: scrollContainer.scrollLeft });
+    }
+  }
 </script>
 
-<div class="diff">
+<div class="diff" bind:this={scrollContainer} onscroll={handleScroll}>
   <div class="surface" bind:this={host}></div>
   {#if editError}
     <div class="edit-error" role="alert">{editError}</div>

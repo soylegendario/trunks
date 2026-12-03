@@ -148,8 +148,12 @@ export function sanitizeBranchForPath(branch: string): string {
 }
 
 function joinPath(base: string, ...parts: string[]): string {
-  const sep = base.includes("\\") && !base.includes("/") ? "\\" : "/";
-  const trimmed = base.replace(/[\\/]+$/, "");
+  const normalizedBase = base.replace(/^[/\\]+(?=[A-Za-z]:[/\\])/, "");
+  const isWindowsDrivePath = /^[A-Za-z]:[/\\]/.test(normalizedBase);
+  const sep = isWindowsDrivePath || (normalizedBase.includes("\\") && !normalizedBase.includes("/"))
+    ? "\\"
+    : "/";
+  const trimmed = normalizedBase.replace(/[\\/]+$/, "");
   return [trimmed, ...parts].join(sep);
 }
 

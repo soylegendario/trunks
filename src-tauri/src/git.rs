@@ -847,6 +847,50 @@ async fn ensure_worktrees_excluded(repo: &Path) -> Result<(), String> {
     std::fs::write(&file, updated).map_err(|e| format!("write {file:?}: {e}"))
 }
 
+enum RemoteBranchTarget {
+    ExistingLocal(String),
+    CreateLocal { branch: String, remote_ref: String },
+}
+
+async fn remote_branch_target(
+    repo: &Path,
+    selected: &str,
+) -> Result<Option<RemoteBranchTarget>, String> {
+    let branches = git_list_branches(repo.to_string_lossy().into_owned()).await?;
+    if branches.iter().any(|b| !b.is_remote && b.name == selected) {
+        return Ok(None);
+    }
+    if !branches.iter().any(|b| b.is_remote && b.name == selected) {
+        return Ok(None);
+    }
+
+    let output = run_git(repo, &["remote"], "git remote").await?;
+    let remotes = stdout_text(output, "git remote")?;
+    let local_branch = remotes
+        .lines()
+        .filter_map(|remote| {
+            selected
+                .strip_prefix(&format!("{remote}/"))
+                .map(|branch| (remote, branch))
+        })
+        .max_by_key(|(remote, _)| remote.len())
+        .map(|(_, branch)| branch)
+        .filter(|branch| !branch.is_empty())
+        .ok_or_else(|| format!("could not identify the remote for branch '{selected}'"))?;
+
+    if branches
+        .iter()
+        .any(|b| !b.is_remote && b.name == local_branch)
+    {
+        return Ok(Some(RemoteBranchTarget::ExistingLocal(local_branch.to_string())));
+    }
+
+    Ok(Some(RemoteBranchTarget::CreateLocal {
+        branch: local_branch.to_string(),
+        remote_ref: format!("refs/remotes/{selected}"),
+    }))
+}
+
 #[tauri::command]
 pub async fn git_create_worktree(
     repo_path: String,
@@ -867,12 +911,38 @@ pub async fn git_create_worktree(
             eprintln!("could not add .worktrees/ to info/exclude: {e}");
         }
     }
-    let args: Vec<&str> = if new_branch {
-        vec!["worktree", "add", "-b", &branch, "--", &worktree_path]
+    let remote_target = if new_branch {
+        None
     } else {
-        vec!["worktree", "add", "--", &worktree_path, &branch]
+        remote_branch_target(Path::new(&repo_path), &branch).await?
     };
-    run_git(Path::new(&repo_path), &args, "git worktree add").await?;
+    match remote_target {
+        Some(RemoteBranchTarget::ExistingLocal(local_branch)) => {
+            let args = ["worktree", "add", "--", &worktree_path, &local_branch];
+            run_git(Path::new(&repo_path), &args, "git worktree add").await?;
+        }
+        Some(RemoteBranchTarget::CreateLocal { branch, remote_ref }) => {
+            let args = [
+                "worktree",
+                "add",
+                "--track",
+                "-b",
+                &branch,
+                "--",
+                &worktree_path,
+                &remote_ref,
+            ];
+            run_git(Path::new(&repo_path), &args, "git worktree add").await?;
+        }
+        None => {
+            let args: Vec<&str> = if new_branch {
+                vec!["worktree", "add", "-b", &branch, "--", &worktree_path]
+            } else {
+                vec!["worktree", "add", "--", &worktree_path, &branch]
+            };
+            run_git(Path::new(&repo_path), &args, "git worktree add").await?;
+        }
+    }
 
     let wanted = canonical_or_raw(Path::new(&worktree_path));
     git_list_worktrees(repo_path)
@@ -1767,6 +1837,20 @@ locked
         );
     }
 
+    fn git_output(dir: &Path, args: &[&str]) -> String {
+        let out = sync_git_command()
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git must be installed to run integration tests");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
     /// Creates `<tmp>/<name>` as a git repository with one commit on `main`.
     fn init_repo(tmp: &TempDir, name: &str) -> PathBuf {
         let repo = tmp.0.join(name);
@@ -2244,6 +2328,67 @@ locked
             .await
             .expect("create from existing branch");
         assert_eq!(info.branch.as_deref(), Some("existing"));
+    }
+
+    #[tokio::test]
+    async fn create_worktree_from_remote_branch_creates_tracking_local_branch_without_switching_existing_worktrees() {
+        let tmp = TempDir::new("create-remote");
+        let repo = init_repo(&tmp, "repo");
+        let remote = tmp.0.join("origin.git");
+        let remote_path = s(&remote);
+        git_sync(&tmp.0, &["init", "--bare", "--initial-branch=main", &remote_path]);
+        git_sync(&repo, &["remote", "add", "origin", &remote_path]);
+        git_sync(&repo, &["push", "origin", "main"]);
+        git_sync(&repo, &["branch", "feature/remote"]);
+        git_sync(&repo, &["push", "origin", "feature/remote"]);
+        git_sync(&repo, &["branch", "-D", "feature/remote"]);
+
+        let sibling = tmp.0.join("sibling");
+        git_create_worktree(s(&repo), s(&sibling), "existing".into(), true)
+            .await
+            .expect("create existing sibling worktree");
+        let destination = tmp.0.join("remote-worktree");
+
+        let info = git_create_worktree(
+            s(&repo),
+            s(&destination),
+            "origin/feature/remote".into(),
+            false,
+        )
+        .await
+        .expect("create worktree from remote branch");
+
+        assert_eq!(info.branch.as_deref(), Some("feature/remote"));
+        assert_eq!(
+            git_output(&destination, &["symbolic-ref", "--short", "HEAD"]),
+            "feature/remote"
+        );
+        assert_eq!(
+            git_output(&destination, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
+            "origin/feature/remote"
+        );
+        let worktrees = git_list_worktrees(s(&repo)).await.expect("list worktrees");
+        for (path, expected_branch) in [
+            (&repo, "main"),
+            (&sibling, "existing"),
+            (&destination, "feature/remote"),
+        ] {
+            let worktree = worktrees
+                .iter()
+                .find(|worktree| {
+                    canonical_or_raw(Path::new(&worktree.path)) == canonical_or_raw(path)
+                })
+                .expect("worktree path should be listed");
+            assert_eq!(worktree.branch.as_deref(), Some(expected_branch));
+        }
+        assert_eq!(
+            git_output(&repo, &["symbolic-ref", "--short", "HEAD"]),
+            "main"
+        );
+        assert_eq!(
+            git_output(&sibling, &["symbolic-ref", "--short", "HEAD"]),
+            "existing"
+        );
     }
 
     #[tokio::test]
