@@ -124,10 +124,8 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if isOpen}
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="modal-backdrop" onclick={handleClose}>
-    <div class="modal-dialog" onclick={(e) => e.stopPropagation()}>
+  <div class="modal-backdrop">
+    <div class="modal-dialog">
       <div class="modal-header">
         <h3>Settings</h3>
         <button class="close-btn" onclick={handleClose} disabled={busy} aria-label="Close">×</button>

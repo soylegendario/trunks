@@ -128,3 +128,11 @@
 - [x] Update both file-diff and commit-diff opening paths to replace the existing tab's content and activate it.
 - [x] Verify with `npm run check` (0 errors/warnings), `npm run test:unit` (164 tests), and `npm run build` (successful; Vite chunk-size and SvelteKit fallback warnings remain).
 - [x] Record the behavior in the design spec, project status, and README changelog.
+
+## Follow-up: Prevent accidental modal dismissal
+
+**Goal:** Clicking outside an open dialog does not close it or discard entered values; explicit close/cancel controls and Escape retain their existing behavior.
+
+- [x] Remove backdrop-click dismissal from Add Project, Create Worktree, Settings, Remove Project, and Remove Worktree dialogs.
+- [x] Verify with `npm run check`, `npm run test:unit`, `npm run build`, and `git diff --check`.
+- [x] Record the behavior in project status and the README changelog.

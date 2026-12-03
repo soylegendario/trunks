@@ -87,6 +87,7 @@ Every agent must respect the principles defined in [`docs/intent.md`](docs/inten
   - [x] **Refresh remote branches on demand:** added an explicit action to fetch all configured remotes and prune stale remote-tracking refs in the worktree branch selector and commit-history base selector (`git_fetch_all_remotes`); branch lists then reload from Git. Integration coverage uses a local bare remote.
   - [x] **File tree and Git inspector status colors:** file status badges appear left of file names; changed file names and ancestor folders use the same added/modified/conflicted colors in both views, with deterministic priority. `npm run check` (0 warnings), `npm run build`, and `npm run test:unit` (161) pass.
   - [x] **Reuse the open diff tab:** opening a worktree diff or commit diff replaces the selected worktree's existing diff tab, preserving its tab identity and pane; regular file tabs and other worktrees remain separate. `npm run check`, `npm run test:unit` (164), and `npm run build` pass.
+  - [x] **Prevent accidental modal dismissal:** clicking outside Add Project, Create Worktree, Settings, Remove Project, or Remove Worktree no longer closes the dialog; explicit close/cancel controls and Escape still work. `npm run check`, `npm run test:unit`, and `npm run build` pass.
 - **Next Objective:** Complete the pending manual GUI acceptance for all four Pierre deliveries and obtain Windows/Linux validation before claiming cross-platform file replacement support. Keep every diff surface read-only.
 
 ---
