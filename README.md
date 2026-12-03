@@ -188,6 +188,7 @@ Trunks has no versioned releases yet, so entries are grouped by date (newest fir
 
 ### 2026-12-03
 
+- **Fix Windows terminal shortcuts and worktree paths.** Ctrl+C copies selected terminal text or interrupts the process when there is no selection; Ctrl+V pastes plain text. Suggested worktree paths now normalize stray slashes before Windows drive roots.
 - **Keep ephemeral split shells out of tab bars.** Ephemeral shells have no tab or close button, their pane closes on `exit`, and the `+` action stays with persistent terminal tabs. File and diff tabs now open in the pane of their associated primary terminal; active tab text stays neutral while its top indicator uses the selected theme accent.
 - **Keep file-view position and show editor selections.** File tabs restore code and Markdown preview scroll positions when revisited (including independent positions in split mode); selected text is now highlighted in edit mode. Scroll positions last only for the current app session.
 - **Prevent accidental dialog dismissal.** Settings, Add Project, Create Worktree, and removal dialogs now stay open when clicking outside; use their explicit close/cancel actions or Escape to dismiss them.

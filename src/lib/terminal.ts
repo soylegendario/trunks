@@ -16,6 +16,8 @@ import {
 } from "./snapshot-logic";
 import { themeStore } from "./theme.svelte";
 import { getThemeTerminalColors, type ThemeColors, type ThemeId } from "./theme-logic";
+import { getWindowsTerminalShortcut } from "./terminal-keyboard-logic";
+import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
@@ -146,8 +148,42 @@ export class TerminalSession {
     this.terminal.unicode.activeVersion = "11";
     this.terminal.loadAddon(this.serializeAddon);
 
+    const isWindows = /Windows/i.test(navigator.userAgent);
     // Shift+Enter inserts a newline (LF, like Ctrl+J) instead of submitting with CR
     this.terminal.attachCustomKeyEventHandler((e) => {
+      const windowsShortcut = getWindowsTerminalShortcut(
+        e.key,
+        {
+          isWindows,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          altKey: e.altKey,
+        },
+        this.terminal.hasSelection()
+      );
+      if (windowsShortcut) {
+        if (e.type === "keydown" && this.tab.status === "running" && !this.isDisposed) {
+          if (windowsShortcut === "interrupt") {
+            invoke("pty_write", { id: this.id, data: "\x03" }).catch((err) => {
+              console.error(`Failed to write to PTY ${this.id}:`, err);
+            });
+          } else if (windowsShortcut === "copy") {
+            writeText(this.terminal.getSelection()).catch((err) => {
+              console.error("Failed to copy terminal selection:", err);
+            });
+          } else {
+            readText().then((text) => {
+              if (this.tab.status === "running" && !this.isDisposed) {
+                this.terminal.paste(text);
+              }
+            }).catch((err) => {
+              console.error("Failed to paste into terminal:", err);
+            });
+          }
+        }
+        return false;
+      }
+
       if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
         if (e.type === "keydown" && this.tab.status === "running" && !this.isDisposed) {
           invoke("pty_write", { id: this.id, data: "\n" }).catch((err) => {

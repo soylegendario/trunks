@@ -13,10 +13,10 @@ When starting a new session, **every agent MUST perform the following steps in o
 1. **Read this file (`AGENTS.md`)** to review operating rules and constraints.
 2. **Consult the current project status**:
    - Review the "Current Project Status and Roadmap" section in this file ([`AGENTS.md`](AGENTS.md)).
-   - Review the active plan in [`docs/superpowers/plans/`](docs/superpowers/plans/) (currently [`docs/superpowers/plans/2026-12-01-pierre-diffs-editor.md`](docs/superpowers/plans/2026-12-01-pierre-diffs-editor.md) for the editor initiative; M3 and M2 plans are complete).
+   - Check whether a plan is explicitly designated as active in the current status. There is currently no active plan; existing plans in [`docs/superpowers/plans/`](docs/superpowers/plans/) are references or records of prior work unless the status names one.
 3. **Identify the immediate task**:
-   - Locate the first pending item (`- [ ]`) in the active plan.
-   - Contrast requirements with [`docs/spec.md`](docs/spec.md), the corresponding feature spec (currently [`docs/superpowers/specs/2026-12-01-pierre-diffs-editor-design.md`](docs/superpowers/specs/2026-12-01-pierre-diffs-editor-design.md) for the editor initiative), and the corresponding ADR in [`docs/adr/0001-stack.md`](docs/adr/0001-stack.md). The M2 design remains a reference for Git-history behavior.
+   - If there is an active plan, locate its first pending item (`- [ ]`); otherwise, use the latest user task as the immediate task.
+   - Contrast requirements with [`docs/spec.md`](docs/spec.md), any relevant feature spec, and the corresponding ADR in [`docs/adr/0001-stack.md`](docs/adr/0001-stack.md). The M2 design remains a reference for Git-history behavior.
 
 ---
 
@@ -26,9 +26,10 @@ To allow the next agent to resume without loss of context or ambiguity, **docume
 
 - **Documentation location:** All plans, specs, and project/task documentation (including progress, technical decisions, and milestone results) must be stored under `docs/superpowers/` so every agent can find the context of completed and upcoming work. Use suitable subdirectories such as `plans/` and `specs/`, and do not create new project documents elsewhere.
 
-1. **Update the Active Plan**:
-   - Mark completed tasks and subtasks as done (`- [x]`) in `docs/superpowers/plans/<active-plan>.md`.
-   - If a task is partially completed or blocked, add a concise note beneath the subtask stating the reason and recommended next step.
+1. **Update a Plan When Applicable**:
+   - If the task belongs to a plan explicitly designated as active, update its progress in `docs/superpowers/plans/<active-plan>.md`.
+   - Do not append unrelated work to an existing initiative's plan. If no active plan exists, document project status here and create a dedicated plan only when the task itself requires ongoing, multi-step coordination.
+   - For partially completed or blocked planned tasks, add a concise note stating the reason and recommended next step.
 2. **Update Project Status**:
    - Keep the "Current Project Status and Roadmap" section in `AGENTS.md` in sync with the completed milestone or task and next objective.
 3. **Record Technical Evidence and Decisions**:
@@ -90,7 +91,9 @@ Every agent must respect the principles defined in [`docs/intent.md`](docs/inten
   - [x] **Reuse the open diff tab:** opening a worktree diff or commit diff replaces the selected worktree's existing diff tab, preserving its tab identity and pane; regular file tabs and other worktrees remain separate. `npm run check`, `npm run test:unit` (164), and `npm run build` pass.
   - [x] **Prevent accidental modal dismissal:** clicking outside Add Project, Create Worktree, Settings, Remove Project, or Remove Worktree no longer closes the dialog; explicit close/cancel controls and Escape still work. `npm run check`, `npm run test:unit`, and `npm run build` pass.
   - [x] **Preserve file-view scroll and highlight editor selections:** code and Markdown preview offsets are held per file-tab ID while the app runs, including separate split-view offsets; Pierre editor selections now have a visible accent highlight. `npm run check` (0 warnings), `npm run test:unit` (166), and `npm run build` pass; manual GUI verification remains pending.
-- **Next Objective:** Complete the pending manual GUI acceptance for all four Pierre deliveries, including file-tab scroll restoration and editor selection visibility, and obtain Windows/Linux validation before claiming cross-platform file replacement support. Keep every diff surface read-only.
+  - [x] **Windows terminal shortcuts and worktree paths:** Windows Ctrl+C copies selected text or sends ETX when there is no selection; Ctrl+V pastes plain text through Tauri's native clipboard plugin. Suggested worktree destinations normalize stray slashes before drive roots. `npm run check`, `npm run test:unit` (172), and `cargo check` pass; Windows GUI acceptance remains pending.
+- **Plan Status:** No plan is currently designated as active. The Pierre editor plan remains a record/reference; manual GUI acceptance items remain outstanding but are not an active initiative.
+- **Outstanding Acceptance:** Complete the pending manual GUI checks for Pierre rendering/editing/drafts/conflicts and file-view scroll/selection behavior; verify Windows Ctrl+C/Ctrl+V and suggested worktree paths; obtain Windows/Linux validation before claiming cross-platform file replacement support. Keep every diff surface read-only.
 
 ---
 
