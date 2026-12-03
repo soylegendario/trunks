@@ -53,6 +53,8 @@ The execution sequence and phase-level verification are in [`docs/superpowers/pl
 | File tab | Pierre `File` for eligible text; existing states and unsupported-content behavior remain | Implemented in Task 4; edit mode is available only when Rust reports the file editable |
 | Markdown file tab | Keep the current code, preview, and split choices | Any editing is limited to the source buffer in the file tab; preview/split must reflect the current in-memory buffer without discarding it |
 
+When opening a worktree or commit diff, reuse the existing diff tab for the selected worktree if one is already open, replacing its content while preserving its tab identity and pane. Regular file tabs are unaffected, and each worktree keeps its own diff tab because layouts are worktree-scoped.
+
 Editing APIs should load only when an eligible file tab enters edit mode. A binary file, invalid UTF-8 content, oversized file, unsupported file, or failed eligibility check remains non-editable. A read-only view may continue to display replacement-decoded text if that matches current behavior, but it must never be treated as the original bytes for saving.
 
 Provide an explicit Save action and a clear dirty indicator. A failed or conflicting save leaves the user's draft intact. On conflict, the user may explicitly switch to the external version or keep the draft by rebasing it onto the observed external revision; keeping the draft does not write it, and a separate Save is still required. Closing a dirty file tab or normally closing the application offers a chance to cancel; a forced close or crash can lose in-memory drafts and must not be described as recoverable.
@@ -133,6 +135,7 @@ git_write_file(worktree_path, file_path, content, expected_revision)
 - **AC-PDE-07 — Conflict safety:** Stale revisions are rejected without overwriting external changes or losing the in-memory draft; failed writes leave no partial file.
 - **AC-PDE-08 — Native packaging:** The production Tauri application loads Pierre workers and themes successfully on supported platforms.
 - **AC-PDE-09 — Product boundary:** No LSP, advanced IDE capability, file management operation, edit-in-diff, or Electron migration is introduced.
+- **AC-PDE-10 — Diff tab reuse:** Opening a worktree diff or commit diff reuses the already-open diff tab for the selected worktree; regular file tabs and tabs belonging to other worktrees remain unchanged.
 
 ## Risks and mitigations
 

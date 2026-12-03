@@ -34,7 +34,7 @@
   import CommitDiffViewer from "$lib/components/CommitDiffViewer.svelte";
   import SplitDividers from "$lib/components/SplitDividers.svelte";
   import PaneTabBar, { paneBarItemId, type PaneBarItem } from "$lib/components/PaneTabBar.svelte";
-  import { commitTabId, commitTabTitle, fileTabId, type FileTab } from "$lib/center-tab-logic";
+  import { commitTabId, commitTabTitle, fileTabId, findOpenDiffTab, type FileTab } from "$lib/center-tab-logic";
   import {
     activateTab,
     activeRef,
@@ -77,6 +77,14 @@
   function openFileTab(path: string, mode: "file" | "diff", cached: boolean) {
     const wt = projectStore.selectedWorktreePath;
     if (!wt) return;
+    const reusableDiff = mode === "diff" ? findOpenDiffTab(fileTabs, wt) : undefined;
+    if (reusableDiff) {
+      fileTabs = fileTabs.map((file) =>
+        file.id === reusableDiff.id ? { id: reusableDiff.id, worktreePath: wt, path, mode, cached } : file
+      );
+      activate(reusableDiff.id);
+      return;
+    }
     const id = fileTabId(wt, mode, cached, path);
     if (!fileTabs.some((f) => f.id === id)) {
       fileTabs = [...fileTabs, { id, worktreePath: wt, path, mode, cached }];
@@ -87,6 +95,17 @@
   function openCommitTab(oid: string, shortHash: string, subject: string) {
     const wt = projectStore.selectedWorktreePath;
     if (!wt) return;
+    const reusableDiff = findOpenDiffTab(fileTabs, wt);
+    if (reusableDiff) {
+      const title = commitTabTitle(shortHash, subject);
+      fileTabs = fileTabs.map((file) =>
+        file.id === reusableDiff.id
+          ? { id: reusableDiff.id, worktreePath: wt, path: title, mode: "commit", cached: false, oid, title }
+          : file
+      );
+      activate(reusableDiff.id);
+      return;
+    }
     const id = commitTabId(wt, oid);
     if (!fileTabs.some((f) => f.id === id)) {
       const title = commitTabTitle(shortHash, subject);

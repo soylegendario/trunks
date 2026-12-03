@@ -188,6 +188,7 @@ Trunks has no versioned releases yet, so entries are grouped by date (newest fir
 
 ### 2026-12-03
 
+- **Reuse diff tabs.** Opening another worktree or commit diff now replaces the diff already open for that worktree, instead of adding another diff tab; regular file tabs remain independent.
 - **Consistent Git status colors in the file views.** Files status badges now appear to the left of file names, and the Git inspector colors changed files and their ancestor folders using the same status colors as the Files tree.
 
 ### 2026-12-02

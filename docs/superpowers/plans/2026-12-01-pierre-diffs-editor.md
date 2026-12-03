@@ -119,3 +119,12 @@
 - [x] Run `npm run check && npm run build`, `npm run test:unit`, and `cargo test --manifest-path src-tauri/Cargo.toml` for the completed implementation.
 - [ ] Complete manual checks for Pierre rendering, Tauri workers, Markdown modes, tab/draft lifecycle, conflict handling, and read-only diffs.
 - [ ] Update `AGENTS.md` status and add a `README.md` Changelog entry only when a user-facing capability is actually incorporated, following repository guidelines.
+
+## Follow-up: Reuse the open diff tab
+
+**Goal:** Opening a worktree or commit diff reuses the selected worktree's existing diff tab, preserving its identity and pane; regular file tabs and other worktrees remain independent.
+
+- [x] Add a pure diff-tab selector with coverage for file/commit diff reuse, regular-file exclusion, and worktree isolation.
+- [x] Update both file-diff and commit-diff opening paths to replace the existing tab's content and activate it.
+- [x] Verify with `npm run check` (0 errors/warnings), `npm run test:unit` (164 tests), and `npm run build` (successful; Vite chunk-size and SvelteKit fallback warnings remain).
+- [x] Record the behavior in the design spec, project status, and README changelog.
