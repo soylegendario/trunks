@@ -194,6 +194,7 @@ Trunks has no versioned releases yet, so entries are grouped by date (newest fir
 - **Reuse diff tabs.** Opening another worktree or commit diff now replaces the diff already open for that worktree, instead of adding another diff tab; regular file tabs remain independent.
 - **Consistent Git status colors in the file views.** Files status badges now appear to the left of file names, and the Git inspector colors changed files and their ancestor folders using the same status colors as the Files tree.
 - **Folder icons in Git status.** Directory rows in the Git view now use the same open and closed folder icons as the Files tree.
+- **Create worktrees from remote-only branches.** Selecting a remote branch without a local counterpart creates a local tracking branch in the new worktree, leaving the primary and other worktrees on their existing branches.
 
 ### 2026-12-02
 

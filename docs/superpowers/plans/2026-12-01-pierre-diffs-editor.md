@@ -164,3 +164,12 @@
 - [x] Add matching folder icons to staged and unstaged directory rows without changing Git status colors or expand/collapse behavior.
 - [x] Record the user-facing change in `AGENTS.md` and the README changelog.
 - [x] Verify with `npm run check` (0 errors/warnings), `npm run build`, and `npm run test:unit` (168 tests); the build reports only the existing large-chunk warning.
+
+## Follow-up: Create worktrees from remote-only branches
+
+**Goal:** Selecting a remote-tracking branch without a local counterpart creates a local branch that tracks it in the new worktree, without changing the branch checked out in the primary or other worktrees.
+
+- [x] Resolve remote branch names using configured remotes and create the local tracking branch as part of `git worktree add`; use a local counterpart if one already exists.
+- [x] Add integration coverage for the attached branch, upstream, and unchanged primary/sibling worktrees.
+- [x] Update `docs/spec.md`, `AGENTS.md`, and the README changelog.
+- [x] Verify with the focused integration test, `cargo check`, `cargo test` (120), `npm run check` (0 warnings), `npm run build`, and `npm run test:unit` (168); only the existing large-chunk build warning remains.

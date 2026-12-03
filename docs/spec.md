@@ -25,6 +25,7 @@ Requirements marked **P0** are foundational. **P1** means useful follow-on scope
 - Discover worktrees by querying Git; Git remains the source of truth.
 - Show each worktree path and its branch when one is associated.
 - Create a worktree from an existing or new branch, with destination and branch validation.
+- When the selected branch exists only as a remote-tracking branch, create a local branch that tracks it in the new worktree without switching the primary or any other existing worktree.
 - Make destructive worktree removal an explicit, guarded action; it must never silently delete user files.
 - Reflect worktree changes made outside the application when refreshed or revisited.
 
