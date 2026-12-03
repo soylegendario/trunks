@@ -186,6 +186,10 @@ This project is developed asynchronously and collaboratively across human develo
 
 Trunks has no versioned releases yet, so entries are grouped by date (newest first).
 
+### 2026-12-03
+
+- **Consistent Git status colors in the file views.** Files status badges now appear to the left of file names, and the Git inspector colors changed files and their ancestor folders using the same status colors as the Files tree.
+
 ### 2026-12-02
 
 - **File tree Git-state colors.** File names now share the color of their Git status badge, and changed states propagate through ancestor folders to the worktree root; mixed folder states use a deterministic priority.
