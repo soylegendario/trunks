@@ -156,3 +156,11 @@
 - [x] Update the terminal-split and editor design specs, manual acceptance checklist, project status, and README changelog.
 - [x] Verify with `npm run check`, `npm run test:unit`, and `npm run build`.
 - [ ] Complete the manual acceptance checks in `2026-11-28-terminal-splits-manual-pass.md`.
+
+## Follow-up: Show folder icons in Git status
+
+**Goal:** Directory rows in the Git status view use the same open/closed folder icons as the Files tree.
+
+- [x] Add matching folder icons to staged and unstaged directory rows without changing Git status colors or expand/collapse behavior.
+- [x] Record the user-facing change in `AGENTS.md` and the README changelog.
+- [x] Verify with `npm run check` (0 errors/warnings), `npm run build`, and `npm run test:unit` (168 tests); the build reports only the existing large-chunk warning.

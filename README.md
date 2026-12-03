@@ -193,6 +193,7 @@ Trunks has no versioned releases yet, so entries are grouped by date (newest fir
 - **Prevent accidental dialog dismissal.** Settings, Add Project, Create Worktree, and removal dialogs now stay open when clicking outside; use their explicit close/cancel actions or Escape to dismiss them.
 - **Reuse diff tabs.** Opening another worktree or commit diff now replaces the diff already open for that worktree, instead of adding another diff tab; regular file tabs remain independent.
 - **Consistent Git status colors in the file views.** Files status badges now appear to the left of file names, and the Git inspector colors changed files and their ancestor folders using the same status colors as the Files tree.
+- **Folder icons in Git status.** Directory rows in the Git view now use the same open and closed folder icons as the Files tree.
 
 ### 2026-12-02
 

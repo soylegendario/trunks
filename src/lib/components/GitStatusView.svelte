@@ -141,6 +141,13 @@
               onclick={() => toggleDir(r.key)}
             >
               <span class="chev">{r.open ? "▾" : "▸"}</span>
+              <svg class="folder-icon" viewBox="0 0 16 16" aria-hidden="true">
+                {#if r.open}
+                  <path d="M1.75 4.25h4.5l1.5 1.5h6.5l-1.5 6.75h-11z" />
+                {:else}
+                  <path d="M1.75 4.25h4.5l1.5 1.5h6.5v7.5h-12.5z" />
+                {/if}
+              </svg>
               <span class="path">{r.name}</span>
               <span class="cnt">{r.count}</span>
             </button>
@@ -167,6 +174,13 @@
               onclick={() => toggleDir(r.key)}
             >
               <span class="chev">{r.open ? "▾" : "▸"}</span>
+              <svg class="folder-icon" viewBox="0 0 16 16" aria-hidden="true">
+                {#if r.open}
+                  <path d="M1.75 4.25h4.5l1.5 1.5h6.5l-1.5 6.75h-11z" />
+                {:else}
+                  <path d="M1.75 4.25h4.5l1.5 1.5h6.5v7.5h-12.5z" />
+                {/if}
+              </svg>
               <span class="path">{r.name}</span>
               <span class="cnt">{r.count}</span>
             </button>
@@ -218,6 +232,7 @@
   .item.modified { color: #d29922; }
   .item.conflicted { color: #f0883e; }
   .path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .folder-icon { width: 13px; height: 13px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
   .badge {
     width: 14px;
     text-align: center;
