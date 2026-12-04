@@ -186,6 +186,10 @@ This project is developed asynchronously and collaboratively across human develo
 
 Trunks has no versioned releases yet, so entries are grouped by date (newest first).
 
+### 2026-12-04
+
+- **Prevent accidental right-click paste in Windows terminals.** The native context menu remains available, while xterm.js's right-click handler is bypassed; `Ctrl+V` remains available for pasting.
+
 ### 2026-12-03
 
 - **Fix Windows terminal shortcuts and worktree paths.** Ctrl+C copies selected terminal text or interrupts the process when there is no selection; Ctrl+V pastes plain text. Suggested worktree paths now normalize stray slashes before Windows drive roots.
