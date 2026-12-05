@@ -184,10 +184,11 @@ This project is developed asynchronously and collaboratively across human develo
  
 ## Changelog
 
-Trunks has no versioned releases yet, so entries are grouped by date (newest first).
+Entries are grouped by date (newest first). Git tags are versioned automatically on merges to `main`; this workflow does not build or publish installers or GitHub Releases.
 
 ### 2026-12-04
 
+- **Automatic version tags.** The first run tags the current baseline (currently `v0.1.0`); each later merge to `main` increments the minor version and synchronizes the npm, Cargo, and Tauri manifests. Set the desired major in `release-major`; a new major starts at `<major>.0.0`. This workflow creates tags only and does not build or publish installers.
 - **Prevent accidental right-click paste in Windows terminals.** The native context menu remains available, while xterm.js's right-click handler is bypassed; `Ctrl+V` remains available for pasting.
 
 ### 2026-12-03
