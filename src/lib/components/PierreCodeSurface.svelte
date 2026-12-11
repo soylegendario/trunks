@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import type { DiffLineAnnotation } from "@pierre/diffs";
   import type { WorkerPoolManager } from "@pierre/diffs/worker";
+  import { PIERRE_THEME, PIERRE_THEME_BACKGROUND } from "$lib/pierre-theme";
   import type { FileScrollOffset } from "$lib/file-view-logic";
   import { findReviewComment, type ReviewComment, type ReviewCommentSide } from "$lib/review-comments-logic";
 
@@ -47,7 +48,6 @@
   let editorStarting = false;
   let editError = $state<string | null>(null);
   let workerPool: WorkerPoolManager | undefined;
-  let releaseWorkerPool: (() => void) | undefined;
   let instances: RenderedSurfaceInstance[] = [];
   let refreshGutterActions: Array<() => void> = [];
   let diffInstances: Array<{
@@ -156,7 +156,7 @@
 
         const instance = new Diff<ReviewAnnotationMetadata>(
           {
-            theme: "trunks-diff",
+            theme: PIERRE_THEME,
             diffStyle: "unified",
             enableGutterUtility: !!onRequestComment,
             renderGutterUtility: onRequestComment
@@ -268,7 +268,7 @@
 
       const instance = new File(
         {
-          theme: "trunks-diff",
+          theme: PIERRE_THEME,
           disableFileHeader: true,
           unsafeCSS: `::selection {
             background-color: color-mix(in srgb, var(--accent-primary, #9161d4) 45%, transparent) !important;
@@ -308,9 +308,7 @@
         FileDiffClass = diffs.FileDiff;
         FileClass = diffs.File;
         parsePatch = parser.parseUnifiedPatch;
-        const lease = worker.acquirePierreDiffWorkerPool();
-        workerPool = lease.pool;
-        releaseWorkerPool = lease.release;
+        workerPool = worker.getPierreDiffWorkerPool();
         ready = true;
       })
       .catch((error: unknown) => {
@@ -323,8 +321,6 @@
       ready = false;
       finishEditing();
       clearRenderedSurface();
-      releaseWorkerPool?.();
-      releaseWorkerPool = undefined;
       workerPool = undefined;
       FileDiffClass = undefined;
       FileClass = undefined;
@@ -380,7 +376,7 @@
   }
 </script>
 
-<div class="diff" bind:this={scrollContainer} onscroll={handleScroll}>
+<div class="diff" style:background={PIERRE_THEME_BACKGROUND} bind:this={scrollContainer} onscroll={handleScroll}>
   <div class="surface" bind:this={host}></div>
   {#if editError}
     <div class="edit-error" role="alert">{editError}</div>
@@ -397,12 +393,6 @@
     height: 100%;
     min-height: 0;
     overflow: auto;
-    background: #11111b;
-    color: #c9d1d9;
-    --diffs-background: #11111b;
-    --diffs-foreground: #c9d1d9;
-    --diffs-token-keyword: var(--accent-primary, #ff7b72);
-    --diffs-token-function: var(--accent-primary, #d2a8ff);
     user-select: text;
   }
   .surface { flex: 1; min-height: 0; }

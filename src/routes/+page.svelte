@@ -856,6 +856,12 @@
     themeStore.init();
     window.addEventListener("focus", handleWindowFocus);
 
+    // Start the highlighting worker shortly after launch so the first file or diff opens highlighted.
+    const warmUpHighlighter = () => {
+      void import("$lib/pierre-diff-worker").then((worker) => worker.warmUpPierreDiffWorkerPool());
+    };
+    const warmUpTimer = window.setTimeout(warmUpHighlighter, 800);
+
     // Keep unsaved in-memory file drafts only when the user explicitly confirms discarding them.
     let unlistenClose: (() => void) | null = null;
     let allowWindowClose = false;
@@ -965,6 +971,7 @@
     }
 
     return () => {
+      window.clearTimeout(warmUpTimer);
       window.removeEventListener("focus", handleWindowFocus);
       unlistenClose?.();
       if (resizeObserver) {
