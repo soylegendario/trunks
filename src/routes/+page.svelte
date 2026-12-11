@@ -20,6 +20,16 @@
   } from "$lib/snapshots";
   import { themeStore } from "$lib/theme.svelte";
   import {
+    addReviewComment as appendReviewComment,
+    clearReviewComments,
+    createReviewSession,
+    ensureReviewSession,
+    removeReviewComment as deleteReviewComment,
+    type ReviewCommentSide,
+    type ReviewSessions,
+    updateReviewComment as editReviewComment,
+  } from "$lib/review-comments-logic";
+  import {
     hasDirtyFileDrafts,
     isFileDraftDirty,
     removeFileDraft,
@@ -72,11 +82,66 @@
   let fileTabs = $state<FileTab[]>([]);
   let fileDrafts = $state<FileDraftsByTab>({});
   let fileScrollPositions = $state<Record<string, FileScrollPositions>>({});
+  let reviewSessions = $state<ReviewSessions>({});
   let activeFileId = $state("");
   let visibleFileTabs = $derived(
     fileTabs.filter((f) => f.worktreePath === projectStore.selectedWorktreePath)
   );
   let activeFile = $derived(visibleFileTabs.find((f) => f.id === activeFileId) ?? null);
+
+  $effect(() => {
+    const worktreePath = projectStore.selectedWorktreePath;
+    if (worktreePath && !reviewSessions[worktreePath]) {
+      reviewSessions = ensureReviewSession(reviewSessions, worktreePath);
+    }
+  });
+
+  function addFileReviewComment(
+    worktreePath: string,
+    file: string,
+    line: number,
+    side: ReviewCommentSide,
+    comment: string
+  ) {
+    const session = reviewSessions[worktreePath] ?? createReviewSession(worktreePath);
+    reviewSessions = {
+      ...reviewSessions,
+      [worktreePath]: appendReviewComment(session, {
+        id: crypto.randomUUID(),
+        file,
+        line,
+        side,
+        comment,
+      }),
+    };
+  }
+
+  function removeFileReviewComment(worktreePath: string, commentId: string) {
+    const session = reviewSessions[worktreePath];
+    if (!session) return;
+    reviewSessions = {
+      ...reviewSessions,
+      [worktreePath]: deleteReviewComment(session, commentId),
+    };
+  }
+
+  function updateFileReviewComment(worktreePath: string, commentId: string, comment: string) {
+    const session = reviewSessions[worktreePath];
+    if (!session) return;
+    reviewSessions = {
+      ...reviewSessions,
+      [worktreePath]: editReviewComment(session, commentId, comment),
+    };
+  }
+
+  function clearFileReviewComments(worktreePath: string) {
+    const session = reviewSessions[worktreePath];
+    if (!session || session.comments.length === 0) return;
+    reviewSessions = {
+      ...reviewSessions,
+      [worktreePath]: clearReviewComments(session),
+    };
+  }
 
   function updateFileDraft(id: string, draft: FileDraft | null) {
     fileDrafts = draft ? setFileDraft(fileDrafts, id, draft) : removeFileDraft(fileDrafts, id);
@@ -1071,6 +1136,13 @@
                 path={file.path}
                 mode={file.mode}
                 cached={file.cached}
+                reviewSession={reviewSessions[file.worktreePath] ?? null}
+                onAddReviewComment={(line, side, comment) =>
+                  addFileReviewComment(file.worktreePath, file.path, line, side, comment)}
+                onUpdateReviewComment={(commentId, comment) =>
+                  updateFileReviewComment(file.worktreePath, commentId, comment)}
+                onRemoveReviewComment={(commentId) => removeFileReviewComment(file.worktreePath, commentId)}
+                onClearAllReviewComments={() => clearFileReviewComments(file.worktreePath)}
                 draft={fileDrafts[file.id] ?? null}
                 onDraftChange={(draft) => updateFileDraft(file.id, draft)}
                 scrollPositions={fileScrollPositions[file.id] ?? {}}

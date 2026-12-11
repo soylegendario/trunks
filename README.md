@@ -186,6 +186,10 @@ This project is developed asynchronously and collaboratively across human develo
 
 Trunks has no versioned releases yet, so entries are grouped by date (newest first).
 
+### 2026-12-05
+
+- **Temporary worktree diff review comments.** Add comments to old or new lines in file diffs, edit existing comments using the pencil action on commented lines, keep them in memory per worktree, and review or remove them individually or all at once in a collapsible side panel. The add/edit popover opens right below the line and focuses its text box. Copy the comments to the clipboard as a YAML list (with a copied confirmation); commit diffs remain without comment actions, and all diffs stay read-only.
+
 ### 2026-12-04
 
 - **Prevent accidental right-click paste in Windows terminals.** The native context menu remains available, while xterm.js's right-click handler is bypassed; `Ctrl+V` remains available for pasting.
