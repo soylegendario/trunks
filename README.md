@@ -186,6 +186,10 @@ This project is developed asynchronously and collaboratively across human develo
 
 Trunks has no versioned releases yet, so entries are grouped by date (newest first).
 
+### 2026-12-11
+
+- **Richer, theme-independent syntax highlighting.** Diffs and the file viewer/editor now use the bundled Shiki `github-dark` theme with its own background, instead of a 12-colour custom palette tinted by the selected Trunks accent theme. Code colours no longer change with the interface theme. The highlighting worker now stays alive for the whole session and is warmed up shortly after launch with common grammars (TypeScript, JavaScript, TSX, Svelte, Rust, JSON, Markdown, CSS, HTML, TOML, YAML, Bash, C#, SQL), which removes most of the delay between opening a file or diff and seeing it highlighted. Other languages load on first use.
+
 ### 2026-12-05
 
 - **Temporary worktree diff review comments.** Add comments to old or new lines in file diffs, edit existing comments using the pencil action on commented lines, keep them in memory per worktree, and review or remove them individually or all at once in a collapsible side panel. The add/edit popover opens right below the line and focuses its text box. Copy the comments to the clipboard as a YAML list (with a copied confirmation); commit diffs remain without comment actions, and all diffs stay read-only.

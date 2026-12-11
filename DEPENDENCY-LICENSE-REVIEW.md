@@ -27,6 +27,11 @@ This is a preliminary manifest and lockfile review of `package.json`, `package-l
 - `sha2` computes opaque revisions over original bytes; it was already present transitively through `tauri-codegen`. `tempfile` creates a securely named sibling file; replacement uses `std::fs::rename` rather than `NamedTempFile::persist` so the target follows the platform's standard rename operation.
 - Save behavior has been tested on macOS only. Windows/Linux and network filesystem semantics remain unverified; this is not a cross-platform acceptance claim.
 
+## Addition (bundled Shiki `github-dark` theme)
+
+- Diffs and file tabs now use the `github-dark` theme bundled with Shiki instead of the custom CSS-variable theme described above (which was tinted by `--accent-primary`). No new direct dependency: `shiki` and `@shikijs/themes` 4.6.0 are already installed transitively through `@pierre/diffs` and declare the MIT license, compatible with this GPL-3.0-only project. Metadata-only screening of the package license; the upstream license of the individual theme file was not reviewed.
+- The highlighting worker pool is now kept for the whole session and preloads common grammars. Bundle size, worker memory and release-build timing were not measured.
+
 ## Addition (native clipboard)
 
 - Added `@tauri-apps/plugin-clipboard-manager` 2.5.0 and `tauri-plugin-clipboard-manager` 2.5.0, both declaring MIT or Apache-2.0 licensing. The app enables only text read/write permissions for the main window; image and HTML clipboard permissions remain disabled.
