@@ -4,7 +4,9 @@
   import DiffViewer from "./DiffViewer.svelte";
   import PierreCodeSurface from "./PierreCodeSurface.svelte";
   import type { FileScrollArea, FileScrollOffset, FileScrollPositions } from "$lib/file-view-logic";
+  import ReviewCommentsSummary from "./ReviewCommentsSummary.svelte";
   import { isMarkdownPath, renderMarkdown } from "$lib/markdown-logic";
+  import type { ReviewCommentSide, ReviewSession } from "$lib/review-comments-logic";
   import {
     createFileDraft,
     editFileDraft,
@@ -22,6 +24,11 @@
     path,
     mode,
     cached = false,
+    reviewSession = null,
+    onAddReviewComment,
+    onUpdateReviewComment,
+    onRemoveReviewComment,
+    onClearAllReviewComments,
     draft = null,
     onDraftChange,
     scrollPositions = {},
@@ -31,6 +38,11 @@
     path: string;
     mode: "file" | "diff";
     cached?: boolean;
+    reviewSession: ReviewSession | null;
+    onAddReviewComment: (line: number, side: ReviewCommentSide, comment: string) => void;
+    onUpdateReviewComment: (commentId: string, comment: string) => void;
+    onRemoveReviewComment: (commentId: string) => void;
+    onClearAllReviewComments: () => void;
     draft: FileDraft | null;
     onDraftChange: (draft: FileDraft | null) => void;
     scrollPositions: FileScrollPositions;
@@ -279,11 +291,22 @@
     <div class="hint">Loading…</div>
   {:else if mode === "diff"}
     {#if content}
-      <DiffViewer
-        diff={content}
-        scrollPosition={scrollPositions.code ?? { top: 0, left: 0 }}
-        onScrollPositionChange={onCodeScroll}
-      />
+      <div class="diff-layout">
+        <DiffViewer
+          diff={content}
+          {path}
+          {reviewSession}
+          onAddComment={onAddReviewComment}
+          onUpdateComment={onUpdateReviewComment}
+          scrollPosition={scrollPositions.code ?? { top: 0, left: 0 }}
+          onScrollPositionChange={onCodeScroll}
+        />
+        <ReviewCommentsSummary
+          session={reviewSession}
+          onRemoveComment={onRemoveReviewComment}
+          onClearAllComments={onClearAllReviewComments}
+        />
+      </div>
     {:else}
       <div class="hint">No textual changes.</div>
     {/if}
@@ -378,6 +401,8 @@
     color: #6e7681;
   }
   .viewer :global(.diff) { flex: 1; min-height: 0; }
+  .diff-layout { display: flex; flex: 1; min-width: 0; min-height: 0; }
+  .diff-layout > :global(.diff-viewer) { min-width: 0; }
   .seg { display: flex; margin-left: auto; border: 1px solid #30363d; border-radius: 4px; overflow: hidden; }
   .seg button { display: flex; align-items: center; background: none; border: none; color: #8b949e; padding: 3px 8px; cursor: pointer; }
   .seg button:hover { color: #c9d1d9; }
