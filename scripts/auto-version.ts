@@ -3,7 +3,10 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// AUTO_VERSION_ROOT lets CI verify a checkout other than the one holding this script (release dry runs).
+const root = process.env.AUTO_VERSION_ROOT
+  ? path.resolve(process.env.AUTO_VERSION_ROOT)
+  : path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export interface Version {
   major: number;
@@ -73,6 +76,18 @@ export function calculateReleaseVersion(
   const bump = determineBump(commitMessages);
   if (!bump) return { version: latest.value, baseline: false, skip: true };
   return { version: nextVersion(latest, bump), baseline: false, skip: false };
+}
+
+/** Returns the version a release tag stands for, or throws when it is malformed or differs from the manifests. */
+export function verifyTag(tag: string, manifestVersion: string): string {
+  if (!tag.startsWith("v") || !parseVersion(tag.slice(1))) {
+    throw new Error(`Invalid release tag: ${tag}`);
+  }
+  const version = tag.slice(1);
+  if (version !== manifestVersion) {
+    throw new Error(`Release tag ${tag} does not match manifest version ${manifestVersion}`);
+  }
+  return version;
 }
 
 const cargoLockEntry = /(\[\[package\]\]\r?\nname = "trunks"\r?\nversion = ")([^"]+)(")/;
@@ -175,8 +190,12 @@ async function applyVersion(version: string): Promise<void> {
 async function main(): Promise<void> {
   const [command, version] = process.argv.slice(2);
   if (command === "calculate") return calculate();
+  if (command === "verify" && version) {
+    verifyTag(version, await getCurrentVersion());
+    return;
+  }
   if (command === "apply" && version) return applyVersion(version);
-  throw new Error("Usage: auto-version.ts calculate | apply <version>");
+  throw new Error("Usage: auto-version.ts calculate | apply <version> | verify <tag>");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

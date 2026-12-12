@@ -94,6 +94,14 @@ npm run tauri build
 ```
  
 Bundled installers and executables will be output to `src-tauri/target/release/bundle/`.
+
+### Installing a Release Build
+
+Each version tag publishes unsigned installers for Windows (MSI, NSIS), macOS on Apple silicon (DMG), and Linux (deb, rpm, AppImage built on Ubuntu 22.04) to [GitHub Releases](https://github.com/soylegendario/trunks/releases). Intel Macs are not supported by the published builds.
+
+- **Windows:** SmartScreen shows "unknown publisher"; choose *More info → Run anyway*.
+- **macOS:** the app is not signed or notarized, so Gatekeeper may report it as blocked or damaged. Run `xattr -cr /Applications/trunks.app` after copying it to Applications.
+- Builds are build validation only; Windows and Linux runtime behavior still needs manual acceptance.
  
 ---
  
@@ -184,7 +192,11 @@ This project is developed asynchronously and collaboratively across human develo
  
 ## Changelog
 
-Entries are grouped by date (newest first). Git tags are versioned automatically from Conventional Commits on merges to `main`; this workflow does not build or publish installers or GitHub Releases.
+Entries are grouped by date (newest first). Git tags are versioned automatically from Conventional Commits on merges to `main`; a separate release workflow builds and publishes installers when a version tag is pushed.
+
+### 2026-12-12
+
+- **Cross-platform CI and releases.** Pull requests run frontend and Rust checks and build native Linux, macOS (Apple silicon), and Windows bundles as 7-day artifacts; pushes to `main` run the checks only. Each version tag builds the same three installers into a draft pre-release that is published only when every platform succeeds. Installers are unsigned.
 
 ### 2026-12-11
 
