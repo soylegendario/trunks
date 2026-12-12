@@ -5,6 +5,7 @@ import {
   determineBump,
   parseVersion,
   replaceCargoLockVersion,
+  verifyTag,
 } from "../scripts/auto-version.ts";
 
 test("the first tag establishes the current version as baseline", () => {
@@ -68,4 +69,18 @@ test("Cargo.lock only changes the trunks package version", () => {
 
 test("a Cargo.lock without the trunks package is rejected", () => {
   assert.throws(() => replaceCargoLockVersion('[[package]]\nname = "other"\nversion = "1.0.0"\n', "0.2.0"), /Cargo.lock/);
+});
+
+test("a release tag equal to the manifest version is accepted", () => {
+  assert.equal(verifyTag("v1.2.3", "1.2.3"), "1.2.3");
+});
+
+test("a release tag that differs from the manifest version is rejected", () => {
+  assert.throws(() => verifyTag("v1.2.4", "1.2.3"), /does not match/);
+});
+
+test("malformed release tags are rejected", () => {
+  for (const tag of ["1.2.3", "v1.2", "v1.2.3-rc1", "v01.2.3", "release-1.2.3", ""]) {
+    assert.throws(() => verifyTag(tag, "1.2.3"), /Invalid release tag/, tag);
+  }
 });
