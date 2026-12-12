@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, onDestroy } from "svelte";
+  import { onMount, onDestroy, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { TerminalSession, type TerminalTab, type SystemInfo } from "$lib/terminal";
   import {
@@ -18,58 +18,213 @@
     snapshotDeleteMany,
     snapshotReconcile,
   } from "$lib/snapshots";
+  import { themeStore } from "$lib/theme.svelte";
+  import {
+    addReviewComment as appendReviewComment,
+    clearReviewComments,
+    createReviewSession,
+    ensureReviewSession,
+    removeReviewComment as deleteReviewComment,
+    type ReviewCommentSide,
+    type ReviewSessions,
+    updateReviewComment as editReviewComment,
+  } from "$lib/review-comments-logic";
+  import {
+    hasDirtyFileDrafts,
+    isFileDraftDirty,
+    removeFileDraft,
+    setFileDraft,
+    type FileDraft,
+    type FileDraftsByTab,
+  } from "$lib/file-draft-logic";
+  import {
+    updateFileScrollPosition as rememberFileScrollPosition,
+    type FileScrollArea,
+    type FileScrollOffset,
+    type FileScrollPositions,
+  } from "$lib/file-view-logic";
   import TerminalView from "$lib/TerminalView.svelte";
   import WorktreeList from "$lib/components/WorktreeList.svelte";
   import InspectorPanel from "$lib/components/InspectorPanel.svelte";
   import FileViewer from "$lib/components/FileViewer.svelte";
   import CommitDiffViewer from "$lib/components/CommitDiffViewer.svelte";
-  import { commitTabId, commitTabTitle, fileTabId } from "$lib/center-tab-logic";
+  import SplitDividers from "$lib/components/SplitDividers.svelte";
+  import PaneTabBar, { paneBarItemId, type PaneBarItem } from "$lib/components/PaneTabBar.svelte";
+  import { commitTabId, commitTabTitle, fileTabId, findOpenDiffTab, type FileTab } from "$lib/center-tab-logic";
+  import {
+    activateTab,
+    activateTabInPane,
+    activeRef,
+    addEphemeral,
+    closeTab as closeLayoutTab,
+    computeRects,
+    createLayout,
+    dropTab,
+    ephemeralId,
+    findPane,
+    focusPane,
+    paneDropZone,
+    panesOf,
+    placeTabs,
+    resizeSplit,
+    reconcileLayout,
+    type DropZone,
+    type Layout,
+    type PaneTabRef,
+    type Rect,
+  } from "$lib/layout-logic";
 
-  type FileTab = {
-    id: string;
-    worktreePath: string;
-    path: string;
-    mode: "file" | "diff" | "commit";
-    cached: boolean;
-    oid?: string;
-    title?: string;
-  };
-  // Read-only file/diff tabs (not persisted across restarts).
+  if (typeof window !== "undefined") {
+    themeStore.init();
+  }
+
+  // File/diff tabs and drafts remain in memory; drafts are keyed by stable file-tab identity.
   let fileTabs = $state<FileTab[]>([]);
+  let fileDrafts = $state<FileDraftsByTab>({});
+  let fileScrollPositions = $state<Record<string, FileScrollPositions>>({});
+  let reviewSessions = $state<ReviewSessions>({});
   let activeFileId = $state("");
   let visibleFileTabs = $derived(
     fileTabs.filter((f) => f.worktreePath === projectStore.selectedWorktreePath)
   );
   let activeFile = $derived(visibleFileTabs.find((f) => f.id === activeFileId) ?? null);
 
+  $effect(() => {
+    const worktreePath = projectStore.selectedWorktreePath;
+    if (worktreePath && !reviewSessions[worktreePath]) {
+      reviewSessions = ensureReviewSession(reviewSessions, worktreePath);
+    }
+  });
+
+  function addFileReviewComment(
+    worktreePath: string,
+    file: string,
+    line: number,
+    side: ReviewCommentSide,
+    comment: string
+  ) {
+    const session = reviewSessions[worktreePath] ?? createReviewSession(worktreePath);
+    reviewSessions = {
+      ...reviewSessions,
+      [worktreePath]: appendReviewComment(session, {
+        id: crypto.randomUUID(),
+        file,
+        line,
+        side,
+        comment,
+      }),
+    };
+  }
+
+  function removeFileReviewComment(worktreePath: string, commentId: string) {
+    const session = reviewSessions[worktreePath];
+    if (!session) return;
+    reviewSessions = {
+      ...reviewSessions,
+      [worktreePath]: deleteReviewComment(session, commentId),
+    };
+  }
+
+  function updateFileReviewComment(worktreePath: string, commentId: string, comment: string) {
+    const session = reviewSessions[worktreePath];
+    if (!session) return;
+    reviewSessions = {
+      ...reviewSessions,
+      [worktreePath]: editReviewComment(session, commentId, comment),
+    };
+  }
+
+  function clearFileReviewComments(worktreePath: string) {
+    const session = reviewSessions[worktreePath];
+    if (!session || session.comments.length === 0) return;
+    reviewSessions = {
+      ...reviewSessions,
+      [worktreePath]: clearReviewComments(session),
+    };
+  }
+
+  function updateFileDraft(id: string, draft: FileDraft | null) {
+    fileDrafts = draft ? setFileDraft(fileDrafts, id, draft) : removeFileDraft(fileDrafts, id);
+  }
+
+  function updateFileScroll(id: string, area: FileScrollArea, offset: FileScrollOffset) {
+    const current = fileScrollPositions[id] ?? {};
+    const next = rememberFileScrollPosition(current, area, offset);
+    if (next !== current) fileScrollPositions = { ...fileScrollPositions, [id]: next };
+  }
+
+  function clearFileScroll(id: string) {
+    if (!(id in fileScrollPositions)) return;
+    const next = { ...fileScrollPositions };
+    delete next[id];
+    fileScrollPositions = next;
+  }
+
   function openFileTab(path: string, mode: "file" | "diff", cached: boolean) {
     const wt = projectStore.selectedWorktreePath;
     if (!wt) return;
+    const reusableDiff = mode === "diff" ? findOpenDiffTab(fileTabs, wt) : undefined;
+    if (reusableDiff) {
+      clearFileScroll(reusableDiff.id);
+      fileTabs = fileTabs.map((file) =>
+        file.id === reusableDiff.id ? { id: reusableDiff.id, worktreePath: wt, path, mode, cached } : file
+      );
+      activateFileTab(reusableDiff.id);
+      return;
+    }
     const id = fileTabId(wt, mode, cached, path);
     if (!fileTabs.some((f) => f.id === id)) {
       fileTabs = [...fileTabs, { id, worktreePath: wt, path, mode, cached }];
     }
-    activeFileId = id;
+    activateFileTab(id);
   }
 
   function openCommitTab(oid: string, shortHash: string, subject: string) {
     const wt = projectStore.selectedWorktreePath;
     if (!wt) return;
+    const reusableDiff = findOpenDiffTab(fileTabs, wt);
+    if (reusableDiff) {
+      clearFileScroll(reusableDiff.id);
+      const title = commitTabTitle(shortHash, subject);
+      fileTabs = fileTabs.map((file) =>
+        file.id === reusableDiff.id
+          ? { id: reusableDiff.id, worktreePath: wt, path: title, mode: "commit", cached: false, oid, title }
+          : file
+      );
+      activateFileTab(reusableDiff.id);
+      return;
+    }
     const id = commitTabId(wt, oid);
     if (!fileTabs.some((f) => f.id === id)) {
       const title = commitTabTitle(shortHash, subject);
       fileTabs = [...fileTabs, { id, worktreePath: wt, path: title, mode: "commit", cached: false, oid, title }];
     }
-    activeFileId = id;
+    activateFileTab(id);
   }
 
-  function closeFileTab(id: string, event?: Event) {
-    event?.stopPropagation();
-    fileTabs = fileTabs.filter((f) => f.id !== id);
-    if (activeFileId === id) {
-      activeFileId = "";
-      requestAnimationFrame(() => sessions.get(activeTabId)?.fit());
+  function closeFileTab(id: string) {
+    const draft = fileDrafts[id];
+    const file = fileTabs.find((item) => item.id === id);
+    if (draft && isFileDraftDirty(draft)) {
+      const path = file?.path ?? "this file";
+      if (!window.confirm(`Descartar los cambios sin guardar de ${path}?`)) return;
     }
+
+    // Decided on the pane that holds the tab, not on the focused-pane mirror: closing a tab in an
+    // unfocused pane must never activate or focus a tab in another pane.
+    const holder = findPane(layout, id);
+    const wasFocusedActive =
+      !!holder && holder.id === layout.focusedPaneId && holder.tabs[holder.activeIndex]?.id === id;
+    fileTabs = fileTabs.filter((f) => f.id !== id);
+    updateFileDraft(id, null);
+    clearFileScroll(id);
+    let next = closeLayoutTab(layout, id);
+    // As before: closing the focused read-only tab returns to the terminal underneath it, but only
+    // when that terminal sits in the same pane.
+    if (wasFocusedActive && activeTabId && findPane(next, activeTabId)?.id === holder.id) {
+      next = activateTab(next, activeTabId);
+    }
+    commitLayout(next);
   }
 
   let showLeft = $state(true);
@@ -110,12 +265,23 @@
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   }
-  let centerElement = $state<HTMLElement | null>(null);
+  let centerContentEl = $state<HTMLElement | null>(null);
+  let centerBounds = $state.raw<Rect>({ x: 0, y: 0, w: 0, h: 0 });
+
+  function setCenterSize(w: number, h: number) {
+    if (w !== centerBounds.w || h !== centerBounds.h) centerBounds = { x: 0, y: 0, w, h };
+  }
 
   let systemInfo = $state<SystemInfo | null>(null);
   let tabs = $state<TerminalTab[]>([]);
   let activeTabId = $state<string>("");
   let sessions = $state<Map<string, TerminalSession>>(new Map());
+  // Ephemeral split shells, keyed by their PTY id. Deliberately apart from `tabs`/`sessions`: never
+  // persisted, never in the sidebar, never snapshotted or flushed. The Map is replaced (not mutated)
+  // on every change so the rendering reacts.
+  let ephemerals = $state<Map<string, { parentId: string; session: TerminalSession }>>(new Map());
+  /** Last ephemeral number per parent tab; only grows, so an id is never reused. */
+  const ephemeralCounters = new Map<string, number>();
   let dbStatus = $state<string>("Connecting to SQLite...");
   let isLoaded = $state(false);
 
@@ -126,20 +292,135 @@
       : tabs
   );
 
+  /** Height of a pane's tab bar (the former central header). */
+  const BAR_HEIGHT = 38;
+
+  // One pane layout per worktree path ("" with no selection), in memory only. `$state.raw` keeps
+  // object identity, so the layout functions' "same object when unchanged" contract holds.
+  let layouts = $state.raw<Record<string, Layout>>({});
+  let layoutKey = $derived(projectStore.selectedWorktreePath ?? "");
+  let validRefs = $derived<PaneTabRef[]>([
+    ...visibleTabs.map((t): PaneTabRef => ({ kind: "terminal", id: t.id })),
+    ...visibleFileTabs.map((f): PaneTabRef => ({ kind: "file", id: f.id })),
+    // Live ephemerals stay valid; reconcileLayout still drops one whose parent is not visible here
+    // and never adds them to a layout.
+    ...[...ephemerals].map(([id, e]): PaneTabRef => ({ kind: "ephemeral", id, parentId: e.parentId })),
+  ]);
+  // Ephemerals never seed a fresh layout: they only enter one through a split (addEphemeral).
+  let layout = $derived(
+    layouts[layoutKey] ?? createLayout(validRefs.filter((r) => r.kind !== "ephemeral"))
+  );
+
+  /** Stores `next` as the current worktree's layout; no write when nothing changed (no effect loops). */
+  function commitLayout(next: Layout) {
+    if (layouts[layoutKey] !== next) layouts = { ...layouts, [layoutKey]: next };
+  }
+
+  /** Activates a tab that may have been created in this same tick (before the reconcile effect ran). */
+  function activate(id: string) {
+    commitLayout(activateTab(reconcileLayout(layout, validRefs), id));
+  }
+
+  function activateFileTab(id: string) {
+    const active = activeRef(layout);
+    const terminalId = active?.kind === "terminal"
+      ? active.id
+      : active?.kind === "ephemeral"
+        ? active.parentId
+        : activeTabId;
+    const primaryId = visibleTabs.some((tab) => tab.id === terminalId) ? terminalId : "";
+    const reconciled = reconcileLayout(layout, validRefs);
+    const primaryPane = primaryId ? findPane(reconciled, primaryId) : null;
+    commitLayout(
+      primaryPane
+        ? activateTabInPane(reconciled, id, primaryPane.id)
+        : activateTab(reconciled, id)
+    );
+  }
+
   $effect(() => {
     if (!isLoaded) return;
-    if (visibleTabs.some((t) => t.id === activeTabId)) return;
-    const next = visibleTabs[visibleTabs.length - 1]?.id ?? "";
-    activeTabId = next;
-    persistLayoutState();
-    if (next) {
-      requestAnimationFrame(() => {
-        const s = sessions.get(next);
-        s?.fit();
-        s?.terminal.focus();
-      });
+    commitLayout(reconcileLayout(layout, validRefs));
+  });
+
+  // activeTabId / activeFileId mirror the focused pane's active tab. With a read-only tab active,
+  // activeTabId keeps the terminal underneath it (as before), so persistence and the sidebar work.
+  // With an ephemeral shell active it is the shell's parent tab (the shell belongs to it).
+  $effect(() => {
+    const ref = activeRef(layout);
+    if (ref?.kind === "file") {
+      activeFileId = ref.id;
+      const current = untrack(() => activeTabId);
+      if (!visibleTabs.some((t) => t.id === current)) activeTabId = visibleTabs.at(-1)?.id ?? "";
+    } else {
+      activeFileId = "";
+      activeTabId = ref?.kind === "terminal" ? ref.id : ref?.kind === "ephemeral" ? ref.parentId : "";
     }
   });
+
+  // Orphan sweep, the single cleanup path for ephemerals whose parent tab no longer exists (closed
+  // tab, or any future path that removes tabs). Checked against all tabs, not the visible ones, so
+  // switching worktree never kills a shell. closeEphemeral replaces the Map, so this re-runs once
+  // and finds nothing more.
+  $effect(() => {
+    const live = new Set(tabs.map((t) => t.id));
+    const orphans = [...ephemerals].filter(([, e]) => !live.has(e.parentId)).map(([id]) => id);
+    if (orphans.length > 0) untrack(() => orphans.forEach(closeEphemeral));
+  });
+
+  $effect(() => {
+    void activeTabId;
+    untrack(() => void persistLayoutState());
+  });
+
+  type PaneView = {
+    paneId: string;
+    rect: Rect;
+    focused: boolean;
+    items: PaneBarItem[];
+    activeIndex: number;
+    viewer: { file: FileTab; rect: Rect } | null;
+  };
+
+  let computed = $derived(computeRects(layout, centerBounds));
+  let paneRects = $derived(computed.panes);
+  let placements = $derived(placeTabs(layout, paneRects, BAR_HEIGHT));
+
+  function barItemFor(ref: PaneTabRef): PaneBarItem | null {
+    if (ref.kind === "terminal") {
+      const tab = tabs.find((t) => t.id === ref.id);
+      return tab ? { kind: "terminal", tab } : null;
+    }
+    if (ref.kind === "file") {
+      const file = fileTabs.find((f) => f.id === ref.id);
+      return file ? { kind: "file", file } : null;
+    }
+    return ephemerals.has(ref.id) ? { kind: "ephemeral", id: ref.id, title: "shell" } : null;
+  }
+
+  let paneViews = $derived.by((): PaneView[] => {
+    const byId = new Map(panesOf(layout.root).map((p) => [p.id, p]));
+    return paneRects.flatMap(({ paneId, rect }) => {
+      const pane = byId.get(paneId);
+      if (!pane) return [];
+      const items: PaneBarItem[] = [];
+      let activeIndex = -1;
+      pane.tabs.forEach((ref, i) => {
+        const item = barItemFor(ref);
+        if (!item) return;
+        if (i === pane.activeIndex) activeIndex = items.length;
+        items.push(item);
+      });
+      const active = activeIndex >= 0 ? items[activeIndex] : null;
+      const body = active ? placements.get(paneBarItemId(active))?.rect : undefined;
+      const viewer = active?.kind === "file" && body ? { file: active.file, rect: body } : null;
+      return [{ paneId, rect, focused: paneId === layout.focusedPaneId, items, activeIndex, viewer }];
+    });
+  });
+  // Read-only viewers mount only while they are a pane's active tab; keyed by tab id so a layout
+  // change moves them without remounting.
+  let viewers = $derived(paneViews.flatMap((v) => (v.viewer ? [v.viewer] : [])));
+  let ephemeralList = $derived([...ephemerals]);
 
   // M1 Acceptance Checklist State
   let checklist = $state({
@@ -219,20 +500,23 @@
       const idx = tabs.findIndex((t) => t.id === id);
       if (idx !== -1) {
         tabs[idx].status = newStatus;
+        if (newStatus === "stopped") tabs[idx].title = tabTitle;
+      }
+      if (newStatus === "stopped") void persistTabsState();
+    }, (dynamicTitle) => {
+      const idx = tabs.findIndex((t) => t.id === id);
+      if (idx !== -1) {
+        tabs[idx].title = dynamicTitle;
+        void persistTabsState();
       }
     });
 
     sessions.set(id, session);
     tabs = [...tabs, newTab];
-    activeTabId = id;
+    activate(id);
 
     await persistTabsState();
     await persistLayoutState();
-
-    // Trigger fit after DOM update
-    requestAnimationFrame(() => {
-      session.fit();
-    });
   }
 
   function selectedWorktreeContext() {
@@ -251,8 +535,8 @@
       await createTab();
       return;
     }
-    const n = tabsForWorktree(tabs, ctx.path).length;
-    const title = n === 0 ? `wt:${ctx.name}` : `wt:${ctx.name} ${n + 1}`;
+    const n = tabs.length;
+    const title = `Terminal ${n + 1}`;
     await createTab(ctx.path, title, ctx.name, ctx.projectName);
   }
 
@@ -272,7 +556,8 @@
       selectTab(existing.id);
       return;
     }
-    await createTab(cwd, title, worktreeName, projectName);
+    const terminalNumber = tabs.length + 1;
+    await createTab(cwd, `Terminal ${terminalNumber}`, worktreeName, projectName);
   }
 
   /** Sidebar terminal row: selects its project and worktree, then activates the tab. */
@@ -282,8 +567,7 @@
     selectTab(tabId);
   }
 
-  async function closeTab(id: string, event?: Event) {
-    if (event) event.stopPropagation();
+  async function closeTab(id: string) {
     const session = sessions.get(id);
     if (session) {
       await session.destroy();
@@ -291,13 +575,8 @@
     }
     await snapshotDeleteMany([id]);
 
-    const remaining = tabs.filter((t) => t.id !== id);
-    tabs = remaining;
-
-    if (activeTabId === id) {
-      // The effect on visibleTabs picks the next tab of the selected worktree.
-      activeTabId = "";
-    }
+    tabs = tabs.filter((t) => t.id !== id);
+    commitLayout(closeLayoutTab(layout, id));
 
     await deleteTab(id).catch(console.error);
     await persistTabsState();
@@ -343,15 +622,219 @@
     }
   }
 
+  /**
+   * Opens an ephemeral shell split from the active item of `paneId` (default: the focused pane).
+   * On an ephemeral it opens a sibling of the same parent (flat, never nested). The new pane is
+   * focused, so its TerminalView takes keyboard focus once mounted.
+   */
+  function splitActive(dir: "row" | "col", paneId = layout.focusedPaneId) {
+    const pane = panesOf(layout.root).find((p) => p.id === paneId);
+    const ref = pane?.tabs[pane.activeIndex];
+    if (!ref || ref.kind === "file") return;
+    const parentId = ref.kind === "ephemeral" ? ref.parentId : ref.id;
+    const parent = tabs.find((t) => t.id === parentId);
+    if (!parent) return;
+    // Same gate as the buttons: a stopped/restored terminal has no live shell to split from.
+    if (ref.kind === "terminal" && parent.status !== "running") return;
+
+    const n = (ephemeralCounters.get(parentId) ?? 0) + 1;
+    ephemeralCounters.set(parentId, n);
+    const id = ephemeralId(parentId, n);
+    // Layout first (computed from the current layout, before validRefs sees the new shell).
+    const next = addEphemeral(layout, ref.id, { kind: "ephemeral", id, parentId }, dir);
+    if (next === layout) return;
+    const session: TerminalSession = new TerminalSession(
+      { id, title: "shell", cwd: parent.cwd, status: "running" },
+      (status) => {
+        if (status !== "stopped") return;
+        // `exit` closes the pane. Deferred past the exit handler's "[Process completed]" write and
+        // chained behind it, so xterm is never disposed with a write still queued.
+        queueMicrotask(() => {
+          if (ephemerals.has(id)) session.terminal.write("", () => closeEphemeral(id));
+        });
+      },
+      undefined,
+      { snapshots: false }
+    );
+    ephemerals = new Map(ephemerals).set(id, { parentId, session });
+    commitLayout(next);
+  }
+
+  /** Closes an ephemeral shell: drops it from every layout and kills its PTY. Idempotent. */
+  function closeEphemeral(id: string) {
+    const eph = ephemerals.get(id);
+    if (!eph) return;
+    const next = new Map(ephemerals);
+    next.delete(id);
+    ephemerals = next;
+    let changed = false;
+    const nextLayouts: Record<string, Layout> = {};
+    for (const [key, l] of Object.entries(layouts)) {
+      nextLayouts[key] = closeLayoutTab(l, id);
+      if (nextLayouts[key] !== l) changed = true;
+    }
+    if (changed) layouts = nextLayouts;
+    void eph.session.destroy();
+  }
+
+  /**
+   * Makes the pane holding `tabId` the focused pane when its body (terminal or viewer) gets focus or
+   * a click. Reads the layout at event time; focusPane returns the same object when that pane is
+   * already focused, so commitLayout writes nothing and no effect re-runs.
+   */
+  function focusPaneOf(tabId: string) {
+    const pane = findPane(layout, tabId);
+    if (pane) commitLayout(focusPane(layout, pane.id));
+  }
+
+  /** Activates a terminal or ephemeral shell and gives it keyboard focus (also when already active). */
   function selectTab(id: string) {
-    activeFileId = "";
-    activeTabId = id;
-    persistLayoutState();
+    activate(id);
     requestAnimationFrame(() => {
-      const currentSession = sessions.get(id);
+      const currentSession = sessions.get(id) ?? ephemerals.get(id)?.session;
       currentSession?.fit();
       currentSession?.terminal.focus();
     });
+  }
+
+  function selectBarItem(item: PaneBarItem | undefined) {
+    if (!item) return;
+    if (item.kind === "file") activate(item.file.id);
+    else selectTab(paneBarItemId(item));
+  }
+
+  // Tab drag (pointer events only: HTML5 drag-and-drop is unreliable in the Tauri webview on Windows).
+  const DRAG_THRESHOLD = 5;
+  type DropTarget = { paneId: string; zone: DropZone; rect: Rect };
+  let tabDrag = $state<{
+    refId: string;
+    key: string;
+    label: string;
+    x: number;
+    y: number;
+    target: DropTarget | null;
+  } | null>(null);
+  let cancelTabDrag: (() => void) | null = null;
+
+  // A drag whose tab left the current layout (closed mid-drag, or the worktree switched) is cancelled:
+  // dropping it would inject a stale ref. tabDrag only exists past the threshold, and the dragged tab
+  // is in the layout then; cancelling sets it to null, so this re-runs once and stops.
+  $effect(() => {
+    if (!tabDrag) return;
+    if (tabDrag.key !== layoutKey || !findPane(layout, tabDrag.refId)) untrack(() => cancelTabDrag?.());
+  });
+
+  /**
+   * The pane and zone under a client point, in `.center-content` coordinates; null outside every pane.
+   * A pane's tab bar always joins it (VS Code / Zed); its body uses the edge/centre hit test.
+   */
+  function dropTargetAt(clientX: number, clientY: number): DropTarget | null {
+    if (!centerContentEl) return null;
+    const origin = centerContentEl.getBoundingClientRect();
+    const p = { x: clientX - origin.left, y: clientY - origin.top };
+    const hit = paneRects.find(
+      ({ rect }) => p.x >= rect.x && p.x < rect.x + rect.w && p.y >= rect.y && p.y < rect.y + rect.h
+    );
+    return hit ? { paneId: hit.paneId, zone: paneDropZone(hit.rect, p, BAR_HEIGHT), rect: hit.rect } : null;
+  }
+
+  /** The highlighted area for a zone: the half an edge drop would create, or the whole pane. */
+  function zoneRect({ rect, zone }: DropTarget): Rect {
+    const halfW = Math.floor(rect.w / 2);
+    const halfH = Math.floor(rect.h / 2);
+    if (zone === "left") return { ...rect, w: halfW };
+    if (zone === "right") return { ...rect, x: rect.x + rect.w - halfW, w: halfW };
+    if (zone === "top") return { ...rect, h: halfH };
+    if (zone === "bottom") return { ...rect, y: rect.y + rect.h - halfH, h: halfH };
+    return rect;
+  }
+
+  /**
+   * Press on a terminal or read-only tab. Below the threshold nothing happens (the click selects the
+   * tab as before); past it the tab follows the pointer and the release drops it on the hovered pane.
+   */
+  function startTabDrag(item: PaneBarItem, e: PointerEvent) {
+    if (item.kind === "ephemeral" || e.button !== 0 || !e.isPrimary) return;
+    cancelTabDrag?.();
+    const ref: PaneTabRef =
+      item.kind === "terminal" ? { kind: "terminal", id: item.tab.id } : { kind: "file", id: item.file.id };
+    const label =
+      item.kind === "terminal"
+        ? item.tab.title
+        : item.file.mode === "commit"
+          ? (item.file.title ?? item.file.path)
+          : (item.file.path.split("/").pop() ?? item.file.path);
+    const key = layoutKey;
+    const handle = e.currentTarget as HTMLElement;
+    const { pointerId, clientX: startX, clientY: startY } = e;
+    let started = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (!started) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < DRAG_THRESHOLD) return;
+        started = true;
+        // Capture keeps the events away from xterm/viewers under the pointer, also outside the window.
+        try {
+          handle.setPointerCapture(pointerId);
+        } catch {}
+        document.body.classList.add("tab-dragging");
+      }
+      tabDrag = { refId: ref.id, key, label, x: ev.clientX, y: ev.clientY, target: dropTargetAt(ev.clientX, ev.clientY) };
+    };
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const wasDrag = started;
+      const target = wasDrag ? dropTargetAt(ev.clientX, ev.clientY) : null;
+      end();
+      if (!wasDrag) return;
+      // The click that follows this release must not select whatever tab now sits under it.
+      const swallowClick = (c: MouseEvent) => {
+        c.stopPropagation();
+        c.preventDefault();
+      };
+      window.addEventListener("click", swallowClick, true);
+      setTimeout(() => window.removeEventListener("click", swallowClick, true), 0);
+      // The tab may have left the layout since the press (closed, or another worktree shown).
+      if (!target || layoutKey !== key || !findPane(layout, ref.id)) return;
+      // The layout at release time (dropTab returns the same object for a no-op drop).
+      commitLayout(dropTab(layout, ref, target.paneId, target.zone));
+      if (ref.kind === "terminal") selectTab(ref.id);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (!started || ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      end();
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", end);
+      try {
+        if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+      } catch {}
+      document.body.classList.remove("tab-dragging");
+      tabDrag = null;
+      cancelTabDrag = null;
+    };
+    cancelTabDrag = end;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", end);
+    // Capture phase: Escape cancels the drag instead of reaching the focused terminal.
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", end);
+  }
+
+  onDestroy(() => cancelTabDrag?.());
+
+  function closeBarItem(item: PaneBarItem) {
+    if (item.kind === "terminal") void closeTab(item.tab.id);
+    else if (item.kind === "file") closeFileTab(item.file.id);
+    else closeEphemeral(item.id);
   }
 
   function sendQuickCommand(cmd: string) {
@@ -370,12 +853,32 @@
   }
 
   onMount(() => {
+    themeStore.init();
     window.addEventListener("focus", handleWindowFocus);
 
-    // Flush snapshots before the window closes. The handler resolving lets Tauri close the window.
+    // Start the highlighting worker shortly after launch so the first file or diff opens highlighted.
+    const warmUpHighlighter = () => {
+      void import("$lib/pierre-diff-worker").then((worker) => worker.warmUpPierreDiffWorkerPool());
+    };
+    const warmUpTimer = window.setTimeout(warmUpHighlighter, 800);
+
+    // Keep unsaved in-memory file drafts only when the user explicitly confirms discarding them.
     let unlistenClose: (() => void) | null = null;
+    let allowWindowClose = false;
     getCurrentWindow()
-      .onCloseRequested(async () => {
+      .onCloseRequested(async (event) => {
+        if (allowWindowClose) {
+          await flushSnapshots();
+          return;
+        }
+        if (hasDirtyFileDrafts(fileDrafts)) {
+          event.preventDefault();
+          if (!window.confirm("Hay cambios de archivos sin guardar. Cerrar y descartarlos?")) return;
+          allowWindowClose = true;
+          await flushSnapshots();
+          await getCurrentWindow().close();
+          return;
+        }
         await flushSnapshots();
       })
       .then((un) => (unlistenClose = un))
@@ -437,11 +940,8 @@
           }
 
           tabs = restoredTabs;
-          if (state.layout.active_tab_id && sessions.has(state.layout.active_tab_id)) {
-            activeTabId = state.layout.active_tab_id;
-          } else {
-            activeTabId = restoredTabs[0]?.id || "";
-          }
+          const persisted = state.layout.active_tab_id;
+          activate(persisted && sessions.has(persisted) ? persisted : (restoredTabs[0]?.id ?? ""));
           dbStatus = `Restored ${tabs.length} tabs from SQLite`;
         } else {
           // First time launch: create default tab
@@ -460,18 +960,18 @@
       }
     })();
 
-    // Setup ResizeObserver for center terminal area
-    if (centerElement) {
-      resizeObserver = new ResizeObserver(() => {
-        if (activeTabId) {
-          const currentSession = sessions.get(activeTabId);
-          currentSession?.scheduleFit();
-        }
+    // Pane rectangles follow the central area; each visible TerminalView refits when its rect changes.
+    if (centerContentEl) {
+      const el = centerContentEl;
+      setCenterSize(el.clientWidth, el.clientHeight);
+      resizeObserver = new ResizeObserver(([entry]) => {
+        setCenterSize(entry.contentRect.width, entry.contentRect.height);
       });
-      resizeObserver.observe(centerElement);
+      resizeObserver.observe(el);
     }
 
     return () => {
+      window.clearTimeout(warmUpTimer);
       window.removeEventListener("focus", handleWindowFocus);
       unlistenClose?.();
       if (resizeObserver) {
@@ -501,6 +1001,9 @@
       await session.destroy();
     }
     sessions.clear();
+    for (const { session } of ephemerals.values()) {
+      await session.destroy();
+    }
   });
 </script>
 
@@ -557,135 +1060,117 @@
       <div class="resizer" onpointerdown={(e) => startResize("left", e)}></div>
     {/if}
 
-    <main class="panel center-panel" bind:this={centerElement}>
-      <div class="panel-header center-header">
-        <div class="tabs-bar">
-          {#each visibleTabs as tab (tab.id)}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <main class="panel center-panel">
+      <div class="panel-content center-content" bind:this={centerContentEl}>
+        {#each paneViews as view (view.paneId)}
+          <!-- A press anywhere in a bar focuses its pane, so "+", Start/Restart act on that pane.
+               Read at event time; focusPane is a no-op when it is already focused. -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="pane-bar-slot"
+            onpointerdown={() => commitLayout(focusPane(layout, view.paneId))}
+            style:left="{view.rect.x}px"
+            style:top="{view.rect.y}px"
+            style:width="{view.rect.w}px"
+            style:height="{BAR_HEIGHT}px"
+          >
+            <PaneTabBar
+              items={view.items}
+              activeIndex={view.activeIndex}
+              focused={view.focused}
+              onSelect={(i) => selectBarItem(view.items[i])}
+              onClose={closeBarItem}
+              onNewTerminal={newTerminalInSelection}
+              onStartShell={startShellOnTab}
+              onRestart={restartTab}
+              onSplit={(dir) => splitActive(dir, view.paneId)}
+              onTabPointerDown={startTabDrag}
+            />
+          </div>
+          {#if view.items.length === 0}
             <div
-              class="tab"
-              class:active={activeTabId === tab.id && !activeFile}
-              class:is-restored={tab.isRestored}
-              class:is-stale={tab.isStale}
-              onclick={() => selectTab(tab.id)}
+              class="empty-state"
+              style:left="{view.rect.x}px"
+              style:top="{view.rect.y + BAR_HEIGHT}px"
+              style:width="{view.rect.w}px"
+              style:height="{Math.max(0, view.rect.h - BAR_HEIGHT)}px"
             >
-              <span
-                class="tab-status-dot"
-                class:running={tab.status === "running"}
-                class:stopped={tab.status === "stopped"}
-                class:restored={tab.isRestored}
-              ></span>
-              <span class="tab-title" title={`${tab.projectName || ""} › ${tab.title} (${tab.cwd})`}>
-                {tab.title}
-              </span>
-
-              {#if tab.isRestored && tab.status === "stopped"}
-                <span class="tab-badge restored" title="Restored workspace identity (No ghost process)">
-                  restored
-                </span>
-                <button
-                  class="tab-start-btn"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    startShellOnTab(tab.id);
-                  }}
-                  title="Spawn fresh shell in remembered path"
-                >
-                  ▶ Start
-                </button>
-              {:else}
-                <span
-                  class="tab-badge"
-                  class:running={tab.status === "running"}
-                  class:stopped={tab.status === "stopped"}
-                >
-                  {tab.status}
-                </span>
-                {#if tab.status === "stopped"}
-                  <button
-                    class="tab-restart-btn"
-                    onclick={(e) => {
-                      e.stopPropagation();
-                      restartTab(tab.id);
-                    }}
-                    title="Restart shell in remembered directory"
-                  >
-                    ↻
-                  </button>
-                {/if}
-              {/if}
-
-              {#if tab.isStale}
-                <span class="tab-stale-badge" title={tab.staleReason || "Directory not found"}>⚠️</span>
-              {/if}
-
-              <button
-                class="tab-close-btn"
-                onclick={(e) => closeTab(tab.id, e)}
-                title="Close terminal"
-              >
-                ×
+              <p>No terminals in this worktree.</p>
+              <button class="action-btn primary" onclick={newTerminalInSelection}>
+                + Open Terminal
               </button>
             </div>
-          {/each}
-          {#each visibleFileTabs as f (f.id)}
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div
-              class="tab"
-              class:active={activeFileId === f.id}
-              onclick={() => (activeFileId = f.id)}
-            >
-              <span class="file-ico">{f.mode === "commit" ? "●" : f.mode === "diff" ? "±" : "▤"}</span>
-              <span class="tab-title" title={f.path}>{f.mode === "commit" ? f.title : f.path.split("/").pop()}</span>
-              <button class="tab-close-btn" onclick={(e) => closeFileTab(f.id, e)} title="Close">×</button>
-            </div>
-          {/each}
-          <button
-            class="new-tab-btn"
-            onclick={newTerminalInSelection}
-            title="Open a new terminal in the selected worktree"
-          >
-            +
-          </button>
-        </div>
-      </div>
-
-      <div class="panel-content center-content">
-        {#if visibleTabs.length === 0 && !activeFile}
-          <div class="empty-state">
-            <p>No terminals in this worktree.</p>
-            <button class="action-btn primary" onclick={newTerminalInSelection}>
-              + Open Terminal
-            </button>
-          </div>
-        {/if}
-        {#each tabs as tab (tab.id)}
-          {@const session = sessions.get(tab.id)}
-          {#if session}
-            <TerminalView {session} isActive={activeTabId === tab.id && !activeFile} />
           {/if}
         {/each}
-        {#if activeFile}
-          <div class="file-overlay">
-            {#key activeFile.id}
-              {#if activeFile.mode === "commit" && activeFile.oid}
-                <CommitDiffViewer
-                  worktreePath={activeFile.worktreePath}
-                  oid={activeFile.oid}
-                  title={activeFile.title ?? activeFile.oid}
-                />
-              {:else if activeFile.mode !== "commit"}
-                <FileViewer
-                  worktreePath={activeFile.worktreePath}
-                  path={activeFile.path}
-                  mode={activeFile.mode}
-                  cached={activeFile.cached}
-                />
-              {/if}
-            {/key}
+        {#each tabs as tab (tab.id)}
+          {@const session = sessions.get(tab.id)}
+          {@const placement = placements.get(tab.id)}
+          {#if session}
+            <TerminalView
+              {session}
+              isActive={placement?.active ?? false}
+              focused={placement?.focused ?? false}
+              rect={placement?.rect ?? null}
+              onFocusIn={() => focusPaneOf(tab.id)}
+            />
+          {/if}
+        {/each}
+        {#each ephemeralList as [id, eph] (id)}
+          {@const placement = placements.get(id)}
+          <TerminalView
+            session={eph.session}
+            isActive={placement?.active ?? false}
+            focused={placement?.focused ?? false}
+            rect={placement?.rect ?? null}
+            onFocusIn={() => focusPaneOf(id)}
+          />
+        {/each}
+        {#each viewers as { file, rect } (file.id)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="viewer-slot"
+            onpointerdown={() => focusPaneOf(file.id)}
+            style:left="{rect.x}px"
+            style:top="{rect.y}px"
+            style:width="{rect.w}px"
+            style:height="{rect.h}px"
+          >
+            {#if file.mode === "commit" && file.oid}
+              <CommitDiffViewer worktreePath={file.worktreePath} oid={file.oid} title={file.title ?? file.oid} />
+            {:else if file.mode !== "commit"}
+              <FileViewer
+                worktreePath={file.worktreePath}
+                path={file.path}
+                mode={file.mode}
+                cached={file.cached}
+                reviewSession={reviewSessions[file.worktreePath] ?? null}
+                onAddReviewComment={(line, side, comment) =>
+                  addFileReviewComment(file.worktreePath, file.path, line, side, comment)}
+                onUpdateReviewComment={(commentId, comment) =>
+                  updateFileReviewComment(file.worktreePath, commentId, comment)}
+                onRemoveReviewComment={(commentId) => removeFileReviewComment(file.worktreePath, commentId)}
+                onClearAllReviewComments={() => clearFileReviewComments(file.worktreePath)}
+                draft={fileDrafts[file.id] ?? null}
+                onDraftChange={(draft) => updateFileDraft(file.id, draft)}
+                scrollPositions={fileScrollPositions[file.id] ?? {}}
+                onScrollPositionChange={(area, scrollTop) => updateFileScroll(file.id, area, scrollTop)}
+              />
+            {/if}
           </div>
+        {/each}
+        <SplitDividers
+          dividers={computed.dividers}
+          onResize={(splitId, ratio) => commitLayout(resizeSplit(layout, splitId, ratio))}
+        />
+        {#if tabDrag?.target}
+          {@const r = zoneRect(tabDrag.target)}
+          <div
+            class="drop-highlight"
+            style:left="{r.x}px"
+            style:top="{r.y}px"
+            style:width="{r.w}px"
+            style:height="{r.h}px"
+          ></div>
         {/if}
       </div>
     </main>
@@ -702,6 +1187,9 @@
       </aside>
     {/if}
   </div>
+  {#if tabDrag}
+    <div class="drag-label" style:left="{tabDrag.x + 12}px" style:top="{tabDrag.y + 12}px">{tabDrag.label}</div>
+  {/if}
 </div>
 
 <style>
@@ -798,7 +1286,7 @@
 
   .resizer:hover,
   :global(body.resizing) .resizer {
-    background: rgba(148, 72, 248, 0.4);
+    background: var(--accent-subtle, rgba(148, 72, 248, 0.4));
   }
 
   :global(body.resizing) {
@@ -825,178 +1313,6 @@
     border-left: 1px solid #313244;
   }
 
-  .panel-header {
-    height: 38px;
-    background-color: #181825;
-    border-bottom: 1px solid #313244;
-    display: flex;
-    align-items: center;
-    padding: 0 12px;
-  }
-
-
-  .center-header {
-    padding: 0;
-    justify-content: space-between;
-    background-color: #11111b;
-  }
-
-  .tabs-bar {
-    display: flex;
-    align-items: center;
-    height: 100%;
-    overflow-x: auto;
-    scrollbar-width: none;
-    flex: 1;
-  }
-
-  .tabs-bar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .tab {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 0 12px;
-    height: 100%;
-    background-color: #181825;
-    border-right: 1px solid #313244;
-    color: #a6adc8;
-    font-size: 12px;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.15s ease;
-    border-top: 2px solid transparent;
-  }
-
-  .tab:hover {
-    background-color: #1e1e2e;
-    color: #cdd6f4;
-  }
-
-  .tab.active {
-    background-color: #11111b;
-    color: #9448f8;
-    border-top: 2px solid #9448f8;
-    font-weight: 500;
-  }
-
-  .tab.is-restored {
-    border-left: 2px dashed #f9e2af;
-  }
-
-  .tab.is-stale {
-    border-top: 2px solid #f9e2af;
-  }
-
-  .tab-status-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background-color: #6c7086;
-  }
-
-  .tab-status-dot.running {
-    background-color: #a6e3a1;
-    box-shadow: 0 0 6px #a6e3a1;
-  }
-
-  .tab-status-dot.stopped {
-    background-color: #f38ba8;
-  }
-
-  .tab-status-dot.restored {
-    background-color: #f9e2af;
-  }
-
-  .tab-badge {
-    font-size: 9px;
-    padding: 1px 4px;
-    border-radius: 3px;
-    background: #313244;
-    color: #a6adc8;
-    text-transform: uppercase;
-  }
-
-  .tab-badge.running {
-    background: rgba(166, 227, 161, 0.15);
-    color: #a6e3a1;
-  }
-
-  .tab-badge.stopped {
-    background: rgba(243, 139, 168, 0.15);
-    color: #f38ba8;
-  }
-
-  .tab-badge.restored {
-    background: rgba(249, 226, 175, 0.2);
-    color: #f9e2af;
-    border: 1px solid #f9e2af;
-  }
-
-  .tab-start-btn, .tab-restart-btn {
-    background: #9448f8;
-    color: #ffffff;
-    border: none;
-    padding: 1px 5px;
-    border-radius: 3px;
-    font-size: 10px;
-    font-weight: bold;
-    cursor: pointer;
-  }
-
-  .tab-restart-btn {
-    background: #45475a;
-    color: #cdd6f4;
-  }
-
-  .tab-start-btn:hover {
-    background: #aa6dfb;
-  }
-
-  .tab-restart-btn:hover {
-    background: #585b70;
-  }
-
-  .tab-stale-badge {
-    font-size: 10px;
-  }
-
-  .tab-close-btn {
-    background: transparent;
-    border: none;
-    color: #6c7086;
-    font-size: 14px;
-    cursor: pointer;
-    padding: 0 2px;
-    border-radius: 3px;
-    line-height: 1;
-  }
-
-  .tab-close-btn:hover {
-    background: rgba(243, 139, 168, 0.2);
-    color: #f38ba8;
-  }
-
-  .new-tab-btn {
-    background: transparent;
-    border: none;
-    color: #a6adc8;
-    font-size: 16px;
-    padding: 0 10px;
-    height: 100%;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-
-  .new-tab-btn:hover {
-    background-color: #181825;
-    color: #9448f8;
-  }
-
   .panel-content {
     flex: 1;
     overflow-y: auto;
@@ -1008,23 +1324,53 @@
     overflow: hidden;
   }
 
-  .file-overlay {
+  .pane-bar-slot,
+  .viewer-slot {
     position: absolute;
-    inset: 0;
-    z-index: 3;
   }
 
-  .file-ico {
-    font-size: 11px;
-    color: #9448f8;
+  /* A narrow pane must not spill its split buttons into the neighbouring bar. */
+  .pane-bar-slot {
+    overflow: hidden;
+  }
+
+  /* Above the terminals, viewers and split dividers (z-index 3). */
+  .drop-highlight {
+    position: absolute;
+    z-index: 4;
+    pointer-events: none;
+    background: var(--accent-subtle, rgba(148, 72, 248, 0.25));
+    border: 2px solid var(--accent-primary, #9448f8);
+    border-radius: 4px;
+  }
+
+  .drag-label {
+    position: fixed;
+    z-index: 100;
+    pointer-events: none;
+    padding: 3px 8px;
+    border-radius: 4px;
+    background: #313244;
+    border: 1px solid var(--accent-primary, #9448f8);
+    color: #cdd6f4;
+    font-size: 12px;
+    white-space: nowrap;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  :global(body.tab-dragging),
+  :global(body.tab-dragging *) {
+    cursor: grabbing !important;
   }
 
   .empty-state {
+    position: absolute;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    height: 100%;
     color: #6c7086;
     gap: 12px;
   }
@@ -1042,19 +1388,19 @@
   }
 
   .action-btn.primary {
-    background: #9448f8;
+    background: var(--accent-primary, #9448f8);
     color: #ffffff;
-    border-color: #9448f8;
+    border-color: var(--accent-primary, #9448f8);
     font-weight: 600;
   }
 
   .action-btn:hover {
     background: #45475a;
-    color: #9448f8;
+    color: var(--accent-primary, #9448f8);
   }
 
   .action-btn.primary:hover {
-    background: #aa6dfb;
-    border-color: #aa6dfb;
+    background: var(--accent-hover, #aa6dfb);
+    border-color: var(--accent-hover, #aa6dfb);
   }
 </style>

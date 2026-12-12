@@ -77,6 +77,29 @@ export interface GitFileInfo {
   is_symlink: boolean;
 }
 
+export interface GitReadFileResult {
+  content: string;
+  revision: string;
+  editable: boolean;
+}
+
+export interface GitWriteFileResult {
+  revision: string;
+}
+
+export interface GitFileError {
+  code:
+    | "conflict"
+    | "invalidPath"
+    | "invalidRevision"
+    | "invalidWorktree"
+    | "io"
+    | "notEditable"
+    | "notRegularFile"
+    | "tooLarge";
+  message: string;
+}
+
 /**
  * Validates whether a directory is a Git repository, returning the canonical root and name.
  */
@@ -96,6 +119,13 @@ export async function gitListWorktrees(repoPath: string): Promise<GitWorktreeInf
  */
 export async function gitListBranches(repoPath: string): Promise<GitBranchInfo[]> {
   return await invoke<GitBranchInfo[]>("git_list_branches", { repoPath });
+}
+
+/**
+ * Fetches all configured remotes and prunes deleted remote-tracking branches.
+ */
+export async function gitFetchAllRemotes(repoPath: string): Promise<void> {
+  return await invoke("git_fetch_all_remotes", { repoPath });
 }
 
 /**
@@ -153,10 +183,28 @@ export async function gitGetDiff(
 }
 
 /**
- * Reads a text file inside a worktree (read-only viewer).
+ * Reads a text file and its original-byte revision inside a worktree.
  */
-export async function gitReadFile(worktreePath: string, filePath: string): Promise<string> {
-  return await invoke<string>("git_read_file", { worktreePath, filePath });
+export async function gitReadFile(
+  worktreePath: string,
+  filePath: string
+): Promise<GitReadFileResult> {
+  return await invoke<GitReadFileResult>("git_read_file", { worktreePath, filePath });
+}
+
+/** Saves existing UTF-8 file content only if its original-byte revision is still current. */
+export async function gitWriteFile(
+  worktreePath: string,
+  filePath: string,
+  content: string,
+  expectedRevision: string
+): Promise<GitWriteFileResult> {
+  return await invoke<GitWriteFileResult>("git_write_file", {
+    worktreePath,
+    filePath,
+    content,
+    expectedRevision,
+  });
 }
 
 /**

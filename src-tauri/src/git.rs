@@ -1,6 +1,7 @@
 //! Native Git backend. Git CLI is the single source of truth; nothing here is persisted.
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -732,6 +733,13 @@ pub async fn git_list_worktrees(repo_path: String) -> Result<Vec<GitWorktreeInfo
 }
 
 #[tauri::command]
+pub async fn git_fetch_all_remotes(repo_path: String) -> Result<(), String> {
+    let op = "git fetch --all --prune";
+    run_git(Path::new(&repo_path), &["fetch", "--all", "--prune"], op).await?;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn git_list_branches(repo_path: String) -> Result<Vec<GitBranchInfo>, String> {
     let op = "git for-each-ref";
     let out = run_git(
@@ -780,6 +788,109 @@ fn removal_args(path: &str, force: bool) -> Vec<&str> {
     args
 }
 
+/// True when `dest` (which may not exist yet) lies inside `<repo>/.worktrees/`.
+fn is_under_worktrees_dir(repo: &Path, dest: &Path) -> bool {
+    // Canonicalize the nearest existing ancestor and re-append the rest, since `dest` is new.
+    let mut existing = dest.to_path_buf();
+    let mut rest = Vec::new();
+    while !existing.exists() {
+        match (existing.file_name().map(|n| n.to_owned()), existing.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                existing = parent.to_path_buf();
+            }
+            _ => break,
+        }
+    }
+    let mut resolved = canonical_or_raw(&existing);
+    resolved.extend(rest.into_iter().rev());
+    resolved.starts_with(canonical_or_raw(repo).join(".worktrees"))
+}
+
+/// True when an `info/exclude` body already ignores the `.worktrees` directory.
+fn exclude_content_has_worktrees(content: &str) -> bool {
+    content
+        .lines()
+        .map(str::trim)
+        .any(|l| matches!(l, ".worktrees" | ".worktrees/" | "/.worktrees" | "/.worktrees/"))
+}
+
+/// Adds `.worktrees/` to the repository's local `info/exclude` (never the tracked `.gitignore`).
+/// The path comes from git because `.git` may be a file (linked worktrees, submodules).
+async fn ensure_worktrees_excluded(repo: &Path) -> Result<(), String> {
+    let out = run_git(
+        repo,
+        &["rev-parse", "--git-path", "info/exclude"],
+        "git rev-parse --git-path",
+    )
+    .await?;
+    let raw = PathBuf::from(stdout_text(out, "git rev-parse --git-path")?.trim());
+    let file = if raw.is_absolute() { raw } else { repo.join(raw) };
+
+    // Work on raw bytes: the file may hold non-UTF-8 rules, and only a missing file counts as empty.
+    let existing = match std::fs::read(&file) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("read {file:?}: {e}")),
+    };
+    if exclude_content_has_worktrees(&String::from_utf8_lossy(&existing)) {
+        return Ok(());
+    }
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("create {parent:?}: {e}"))?;
+    }
+    let mut updated = existing;
+    if !updated.is_empty() && !updated.ends_with(b"\n") {
+        updated.push(b'\n');
+    }
+    updated.extend_from_slice(b".worktrees/\n");
+    std::fs::write(&file, updated).map_err(|e| format!("write {file:?}: {e}"))
+}
+
+enum RemoteBranchTarget {
+    ExistingLocal(String),
+    CreateLocal { branch: String, remote_ref: String },
+}
+
+async fn remote_branch_target(
+    repo: &Path,
+    selected: &str,
+) -> Result<Option<RemoteBranchTarget>, String> {
+    let branches = git_list_branches(repo.to_string_lossy().into_owned()).await?;
+    if branches.iter().any(|b| !b.is_remote && b.name == selected) {
+        return Ok(None);
+    }
+    if !branches.iter().any(|b| b.is_remote && b.name == selected) {
+        return Ok(None);
+    }
+
+    let output = run_git(repo, &["remote"], "git remote").await?;
+    let remotes = stdout_text(output, "git remote")?;
+    let local_branch = remotes
+        .lines()
+        .filter_map(|remote| {
+            selected
+                .strip_prefix(&format!("{remote}/"))
+                .map(|branch| (remote, branch))
+        })
+        .max_by_key(|(remote, _)| remote.len())
+        .map(|(_, branch)| branch)
+        .filter(|branch| !branch.is_empty())
+        .ok_or_else(|| format!("could not identify the remote for branch '{selected}'"))?;
+
+    if branches
+        .iter()
+        .any(|b| !b.is_remote && b.name == local_branch)
+    {
+        return Ok(Some(RemoteBranchTarget::ExistingLocal(local_branch.to_string())));
+    }
+
+    Ok(Some(RemoteBranchTarget::CreateLocal {
+        branch: local_branch.to_string(),
+        remote_ref: format!("refs/remotes/{selected}"),
+    }))
+}
+
 #[tauri::command]
 pub async fn git_create_worktree(
     repo_path: String,
@@ -795,12 +906,43 @@ pub async fn git_create_worktree(
     if !Path::new(&worktree_path).is_absolute() {
         return Err(format!("worktree path must be absolute: '{worktree_path}'"));
     }
-    let args: Vec<&str> = if new_branch {
-        vec!["worktree", "add", "-b", &branch, "--", &worktree_path]
+    if is_under_worktrees_dir(Path::new(&repo_path), Path::new(&worktree_path)) {
+        if let Err(e) = ensure_worktrees_excluded(Path::new(&repo_path)).await {
+            eprintln!("could not add .worktrees/ to info/exclude: {e}");
+        }
+    }
+    let remote_target = if new_branch {
+        None
     } else {
-        vec!["worktree", "add", "--", &worktree_path, &branch]
+        remote_branch_target(Path::new(&repo_path), &branch).await?
     };
-    run_git(Path::new(&repo_path), &args, "git worktree add").await?;
+    match remote_target {
+        Some(RemoteBranchTarget::ExistingLocal(local_branch)) => {
+            let args = ["worktree", "add", "--", &worktree_path, &local_branch];
+            run_git(Path::new(&repo_path), &args, "git worktree add").await?;
+        }
+        Some(RemoteBranchTarget::CreateLocal { branch, remote_ref }) => {
+            let args = [
+                "worktree",
+                "add",
+                "--track",
+                "-b",
+                &branch,
+                "--",
+                &worktree_path,
+                &remote_ref,
+            ];
+            run_git(Path::new(&repo_path), &args, "git worktree add").await?;
+        }
+        None => {
+            let args: Vec<&str> = if new_branch {
+                vec!["worktree", "add", "-b", &branch, "--", &worktree_path]
+            } else {
+                vec!["worktree", "add", "--", &worktree_path, &branch]
+            };
+            run_git(Path::new(&repo_path), &args, "git worktree add").await?;
+        }
+    }
 
     let wanted = canonical_or_raw(Path::new(&worktree_path));
     git_list_worktrees(repo_path)
@@ -1016,20 +1158,74 @@ async fn synthesize_new_file_diff(root: &Path, rel: &str) -> Result<String, Stri
     Ok(format_new_file_diff(rel, &String::from_utf8_lossy(&bytes)))
 }
 
-/// Reads a text file inside a worktree for the read-only viewer.
-#[tauri::command]
-pub async fn git_read_file(worktree_path: String, file_path: String) -> Result<String, String> {
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct GitReadFile {
+    pub content: String,
+    pub revision: String,
+    pub editable: bool,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct GitWriteFileResult {
+    pub revision: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct GitFileError {
+    pub code: String,
+    pub message: String,
+}
+
+fn git_file_error(code: &str, message: impl Into<String>) -> GitFileError {
+    GitFileError {
+        code: code.to_string(),
+        message: message.into(),
+    }
+}
+
+fn file_revision(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(bytes);
+    let mut revision = String::with_capacity("sha256:".len() + digest.len() * 2);
+    revision.push_str("sha256:");
+    for byte in digest {
+        revision.push(HEX[(byte >> 4) as usize] as char);
+        revision.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    revision
+}
+
+async fn canonical_worktree_root(worktree_path: &str) -> Result<PathBuf, String> {
+    let supplied = tokio::fs::canonicalize(worktree_path)
+        .await
+        .map_err(|e| format!("cannot canonicalize worktree '{worktree_path}': {e}"))?;
+    let output = run_git(
+        &supplied,
+        &["rev-parse", "--show-toplevel"],
+        "git rev-parse --show-toplevel",
+    )
+    .await?;
+    let top_level = stdout_text(output, "git rev-parse --show-toplevel")?;
+    let top_level = top_level.trim_end_matches(['\n', '\r']);
+    let canonical_top_level = tokio::fs::canonicalize(top_level)
+        .await
+        .map_err(|e| format!("cannot canonicalize Git worktree root '{top_level}': {e}"))?;
+    if supplied != canonical_top_level {
+        return Err(format!("'{worktree_path}' is not the root of a Git worktree"));
+    }
+    Ok(supplied)
+}
+
+async fn read_worktree_file(root: &Path, rel: &str) -> Result<GitReadFile, String> {
     use tokio::io::AsyncReadExt;
 
-    let root = Path::new(&worktree_path);
-    let rel = lexical_relative(&file_path)?;
     let too_large = || {
         format!(
             "'{rel}' is too large to display (limit {} MiB)",
             MAX_UNTRACKED_DIFF_BYTES / (1024 * 1024)
         )
     };
-    let path = resolve_contained(root, &rel)?;
+    let path = resolve_contained(root, rel)?;
     let meta = tokio::fs::symlink_metadata(&path)
         .await
         .map_err(|e| format!("cannot inspect '{rel}': {e}"))?;
@@ -1053,7 +1249,167 @@ pub async fn git_read_file(worktree_path: String, file_path: String) -> Result<S
     if bytes[..bytes.len().min(BINARY_SNIFF_BYTES)].contains(&0) {
         return Err(format!("'{rel}' is a binary file; no preview available"));
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let editable = !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok();
+    Ok(GitReadFile {
+        content: String::from_utf8_lossy(&bytes).into_owned(),
+        revision: file_revision(&bytes),
+        editable,
+    })
+}
+
+fn read_current_file(path: &Path, rel: &str) -> Result<(Vec<u8>, std::fs::Metadata), GitFileError> {
+    use std::io::Read;
+
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|e| git_file_error("io", format!("cannot inspect '{rel}': {e}")))?;
+    if !metadata.file_type().is_file() {
+        return Err(git_file_error(
+            "notRegularFile",
+            format!("'{rel}' is not a regular file"),
+        ));
+    }
+    if metadata.len() > MAX_UNTRACKED_DIFF_BYTES {
+        return Err(git_file_error(
+            "tooLarge",
+            format!(
+                "'{rel}' exceeds the {} MiB file limit",
+                MAX_UNTRACKED_DIFF_BYTES / (1024 * 1024)
+            ),
+        ));
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|e| git_file_error("io", format!("cannot open '{rel}': {e}")))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_UNTRACKED_DIFF_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| git_file_error("io", format!("cannot read '{rel}': {e}")))?;
+    if bytes.len() as u64 > MAX_UNTRACKED_DIFF_BYTES {
+        return Err(git_file_error(
+            "tooLarge",
+            format!(
+                "'{rel}' exceeds the {} MiB file limit",
+                MAX_UNTRACKED_DIFF_BYTES / (1024 * 1024)
+            ),
+        ));
+    }
+    Ok((bytes, metadata))
+}
+
+fn write_worktree_file(
+    root: &Path,
+    rel: &str,
+    content: &str,
+    expected_revision: &str,
+) -> Result<GitWriteFileResult, GitFileError> {
+    use std::io::Write;
+
+    if !expected_revision.starts_with("sha256:")
+        || expected_revision.len() != "sha256:".len() + 64
+        || !expected_revision["sha256:".len()..]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(git_file_error(
+            "invalidRevision",
+            "expected revision must be a SHA-256 file revision",
+        ));
+    }
+    if content.len() as u64 > MAX_UNTRACKED_DIFF_BYTES {
+        return Err(git_file_error(
+            "tooLarge",
+            format!(
+                "content exceeds the {} MiB file limit",
+                MAX_UNTRACKED_DIFF_BYTES / (1024 * 1024)
+            ),
+        ));
+    }
+    if content.contains('\0') {
+        return Err(git_file_error(
+            "notEditable",
+            "NUL bytes are not valid editable text",
+        ));
+    }
+
+    let path = resolve_contained(root, rel).map_err(|e| git_file_error("invalidPath", e))?;
+    let (original, _) = read_current_file(&path, rel)?;
+    if original.contains(&0) || std::str::from_utf8(&original).is_err() {
+        return Err(git_file_error(
+            "notEditable",
+            format!("'{rel}' is not valid UTF-8 text"),
+        ));
+    }
+    if file_revision(&original) != expected_revision {
+        return Err(git_file_error(
+            "conflict",
+            format!("'{rel}' changed since it was read"),
+        ));
+    }
+
+    let parent = path.parent().ok_or_else(|| {
+        git_file_error("invalidPath", format!("'{rel}' has no parent directory"))
+    })?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|e| {
+        git_file_error("io", format!("cannot create a temporary file for '{rel}': {e}"))
+    })?;
+    staged
+        .write_all(content.as_bytes())
+        .and_then(|_| staged.flush())
+        .map_err(|e| git_file_error("io", format!("cannot write temporary file for '{rel}': {e}")))?;
+
+    // Re-check containment and content immediately before replacement so a changed target
+    // or a newly introduced symlink cannot be silently overwritten.
+    let revalidated = resolve_contained(root, rel).map_err(|e| git_file_error("invalidPath", e))?;
+    if revalidated != path {
+        return Err(git_file_error("invalidPath", "file path changed during save"));
+    }
+    let (current, metadata) = read_current_file(&path, rel)?;
+    if file_revision(&current) != expected_revision {
+        return Err(git_file_error(
+            "conflict",
+            format!("'{rel}' changed while it was being saved"),
+        ));
+    }
+    staged
+        .as_file()
+        .set_permissions(metadata.permissions())
+        .map_err(|e| git_file_error("io", format!("cannot preserve permissions for '{rel}': {e}")))?;
+    staged
+        .as_file()
+        .sync_all()
+        .map_err(|e| git_file_error("io", format!("cannot flush temporary file for '{rel}': {e}")))?;
+    let staged_path = staged.into_temp_path();
+    std::fs::rename(&staged_path, &path)
+        .map_err(|e| git_file_error("io", format!("cannot atomically replace '{rel}': {e}")))?;
+
+    Ok(GitWriteFileResult {
+        revision: file_revision(content.as_bytes()),
+    })
+}
+
+/// Reads a text file inside the selected Git worktree with its original-byte revision.
+#[tauri::command]
+pub async fn git_read_file(
+    worktree_path: String,
+    file_path: String,
+) -> Result<GitReadFile, String> {
+    let root = canonical_worktree_root(&worktree_path).await?;
+    let rel = lexical_relative(&file_path)?;
+    read_worktree_file(&root, &rel).await
+}
+
+/// Atomically replaces an existing eligible UTF-8 file if its original revision is current.
+#[tauri::command]
+pub async fn git_write_file(
+    worktree_path: String,
+    file_path: String,
+    content: String,
+    expected_revision: String,
+) -> Result<GitWriteFileResult, GitFileError> {
+    let root = canonical_worktree_root(&worktree_path)
+        .await
+        .map_err(|e| git_file_error("invalidWorktree", e))?;
+    let rel = lexical_relative(&file_path).map_err(|e| git_file_error("invalidPath", e))?;
+    write_worktree_file(&root, &rel, &content, &expected_revision)
 }
 
 #[tauri::command]
@@ -1481,13 +1837,173 @@ locked
         );
     }
 
+    fn git_output(dir: &Path, args: &[&str]) -> String {
+        let out = sync_git_command()
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git must be installed to run integration tests");
+        assert!(
+            out.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
     /// Creates `<tmp>/<name>` as a git repository with one commit on `main`.
     fn init_repo(tmp: &TempDir, name: &str) -> PathBuf {
         let repo = tmp.0.join(name);
         std::fs::create_dir_all(&repo).unwrap();
-        git_sync(&repo, &["init", "-b", "main"]);
+        git_sync(&repo, &["init"]);
+        git_sync(&repo, &["symbolic-ref", "HEAD", "refs/heads/main"]);
         git_sync(&repo, &["commit", "--allow-empty", "-m", "initial"]);
         repo.canonicalize().unwrap()
+    }
+
+    #[tokio::test]
+    async fn read_file_returns_original_revision_and_utf8_eligibility() {
+        let tmp = TempDir::new("read-file-versioned");
+        let valid = b"fn main() {}\n";
+        let invalid = b"text with invalid byte: \xff";
+        std::fs::write(tmp.0.join("valid.rs"), valid).unwrap();
+        std::fs::write(tmp.0.join("invalid.txt"), invalid).unwrap();
+        std::fs::write(tmp.0.join("empty.txt"), b"").unwrap();
+        std::fs::write(tmp.0.join("binary.dat"), b"binary\0data").unwrap();
+
+        let valid_read = read_worktree_file(&tmp.0, "valid.rs").await.unwrap();
+        assert_eq!(valid_read.content, "fn main() {}\n");
+        assert!(valid_read.editable);
+        assert_eq!(valid_read.revision, file_revision(valid));
+
+        let invalid_read = read_worktree_file(&tmp.0, "invalid.txt").await.unwrap();
+        assert!(invalid_read.content.contains('\u{fffd}'));
+        assert!(!invalid_read.editable);
+        assert_eq!(invalid_read.revision, file_revision(invalid));
+
+        let empty_read = read_worktree_file(&tmp.0, "empty.txt").await.unwrap();
+        assert_eq!(empty_read.content, "");
+        assert!(empty_read.editable);
+        assert_eq!(empty_read.revision, file_revision(b""));
+        assert!(read_worktree_file(&tmp.0, "binary.dat").await.is_err());
+    }
+
+    #[test]
+    fn write_file_replaces_utf8_content_and_returns_new_revision() {
+        let tmp = TempDir::new("write-file-ok");
+        let path = tmp.0.join("file.txt");
+        std::fs::write(&path, "before\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        }
+        let old_revision = file_revision(b"before\n");
+
+        let result = write_worktree_file(&tmp.0, "file.txt", "after\n", &old_revision)
+            .expect("current revision should be saveable");
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "after\n");
+        assert_eq!(result.revision, file_revision(b"after\n"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+                0o640
+            );
+        }
+    }
+
+    #[test]
+    fn write_file_rejects_stale_revision_without_overwriting_external_change() {
+        let tmp = TempDir::new("write-file-conflict");
+        let path = tmp.0.join("file.txt");
+        std::fs::write(&path, "initial\n").unwrap();
+        let stale_revision = file_revision(b"initial\n");
+        std::fs::write(&path, "external change\n").unwrap();
+
+        let error = write_worktree_file(&tmp.0, "file.txt", "my edit\n", &stale_revision)
+            .expect_err("stale revision must conflict");
+
+        assert_eq!(error.code, "conflict");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "external change\n");
+    }
+
+    #[tokio::test]
+    async fn write_file_rejects_invalid_paths_files_and_non_utf8() {
+        let tmp = TempDir::new("write-file-reject");
+        let old = b"original";
+        std::fs::write(tmp.0.join("file.txt"), old).unwrap();
+        std::fs::write(tmp.0.join("invalid.txt"), b"not utf8: \xff").unwrap();
+        std::fs::create_dir(tmp.0.join("directory")).unwrap();
+
+        let revision = file_revision(old);
+        let traversal = write_worktree_file(&tmp.0, "../outside.txt", "edit", &revision)
+            .expect_err("traversal must be rejected");
+        assert_eq!(traversal.code, "invalidPath");
+
+        let invalid_revision = write_worktree_file(&tmp.0, "file.txt", "edit", "stale")
+            .expect_err("malformed revisions must be rejected");
+        assert_eq!(invalid_revision.code, "invalidRevision");
+
+        let nul_content = write_worktree_file(&tmp.0, "file.txt", "contains\0nul", &revision)
+            .expect_err("NUL content must not be writable");
+        assert_eq!(nul_content.code, "notEditable");
+
+        let missing = write_worktree_file(&tmp.0, "missing.txt", "edit", &revision)
+            .expect_err("missing files must not be created");
+        assert_eq!(missing.code, "io");
+
+        let directory = write_worktree_file(&tmp.0, "directory", "edit", &revision)
+            .expect_err("directories are not editable files");
+        assert_eq!(directory.code, "notRegularFile");
+
+        let invalid_read = read_worktree_file(&tmp.0, "invalid.txt")
+            .await
+            .expect("lossy display still returns a read result");
+        let invalid = write_worktree_file(
+            &tmp.0,
+            "invalid.txt",
+            "edit",
+            &invalid_read.revision,
+        )
+        .expect_err("invalid UTF-8 bytes must not be writable");
+        assert_eq!(invalid.code, "notEditable");
+
+        let too_large = write_worktree_file(
+            &tmp.0,
+            "file.txt",
+            &"x".repeat(MAX_UNTRACKED_DIFF_BYTES as usize + 1),
+            &revision,
+        )
+        .expect_err("writes over the current limit must be rejected");
+        assert_eq!(too_large.code, "tooLarge");
+        assert_eq!(std::fs::read(tmp.0.join("file.txt")).unwrap(), old);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let outside = TempDir::new("write-file-outside");
+            let external = outside.0.join("file.txt");
+            std::fs::write(&external, "outside").unwrap();
+            symlink(&external, tmp.0.join("link.txt")).unwrap();
+            let symlink_error = write_worktree_file(&tmp.0, "link.txt", "edit", &revision)
+                .expect_err("symlink paths must be rejected");
+            assert_eq!(symlink_error.code, "invalidPath");
+            assert_eq!(std::fs::read_to_string(external).unwrap(), "outside");
+        }
+    }
+
+    #[tokio::test]
+    async fn canonical_worktree_root_rejects_non_root_and_non_git_paths() {
+        let tmp = TempDir::new("write-worktree-root");
+        let repo = init_repo(&tmp, "repo");
+        let nested = repo.join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        assert_eq!(canonical_worktree_root(repo.to_str().unwrap()).await.unwrap(), repo);
+        assert!(canonical_worktree_root(nested.to_str().unwrap()).await.is_err());
+        assert!(canonical_worktree_root(tmp.0.to_str().unwrap()).await.is_err());
     }
 
     #[tokio::test]
@@ -1548,6 +2064,47 @@ locked
         assert!(!feat.is_current);
         assert!(!main.is_remote && !feat.is_remote);
         assert_eq!(main.commit.len(), 40);
+    }
+
+    #[tokio::test]
+    async fn fetch_all_remotes_updates_and_prunes_remote_branches() {
+        let tmp = TempDir::new("fetch-remotes");
+        let seed = init_repo(&tmp, "seed");
+        let origin = tmp.0.join("origin.git");
+        let origin_path = origin.to_string_lossy().into_owned();
+        git_sync(&tmp.0, &["init", "--bare", "--initial-branch=main", &origin_path]);
+        git_sync(&seed, &["remote", "add", "origin", &origin_path]);
+        git_sync(&seed, &["push", "origin", "main"]);
+
+        let client_path = tmp.0.join("client");
+        let client_path_str = client_path.to_string_lossy().into_owned();
+        git_sync(&tmp.0, &["clone", &origin_path, &client_path_str]);
+
+        git_sync(&seed, &["branch", "feature/remote"]);
+        git_sync(&seed, &["push", "origin", "feature/remote"]);
+        let before = git_list_branches(client_path_str.clone())
+            .await
+            .expect("branch list before fetching");
+        assert!(!before.iter().any(|b| b.name == "origin/feature/remote"));
+
+        git_fetch_all_remotes(client_path_str.clone())
+            .await
+            .expect("fetch all remotes");
+        let fetched = git_list_branches(client_path_str.clone())
+            .await
+            .expect("branch list after fetching");
+        assert!(fetched
+            .iter()
+            .any(|b| b.name == "origin/feature/remote" && b.is_remote));
+
+        git_sync(&seed, &["push", "origin", "--delete", "feature/remote"]);
+        git_fetch_all_remotes(client_path_str.clone())
+            .await
+            .expect("fetch and prune remotes");
+        let pruned = git_list_branches(client_path_str)
+            .await
+            .expect("branch list after pruning");
+        assert!(!pruned.iter().any(|b| b.name == "origin/feature/remote"));
     }
 
     // ---- Worktree removal guard (pure) ----
@@ -1613,6 +2170,136 @@ locked
         p.to_string_lossy().into_owned()
     }
 
+    // ---- .worktrees/ exclusion ----
+
+    #[test]
+    fn exclude_content_detects_worktrees_entry() {
+        assert!(!exclude_content_has_worktrees(""));
+        assert!(exclude_content_has_worktrees(".worktrees/\n"));
+        assert!(exclude_content_has_worktrees("/.worktrees"));
+        assert!(exclude_content_has_worktrees("  .worktrees/  "));
+        assert!(!exclude_content_has_worktrees("foo\n.worktrees-old/\n"));
+    }
+
+    #[test]
+    fn is_under_worktrees_dir_matches_only_the_dot_worktrees_subtree() {
+        let tmp = TempDir::new("under-wt");
+        let repo = init_repo(&tmp, "repo");
+        assert!(is_under_worktrees_dir(&repo, &repo.join(".worktrees/feat")));
+        assert!(!is_under_worktrees_dir(&repo, &tmp.0.join("repo-feat")));
+        assert!(!is_under_worktrees_dir(&repo, &repo.join(".worktreesX/a")));
+    }
+
+    /// Absolute path of the `info/exclude` file git uses for `repo`.
+    fn exclude_file(repo: &Path) -> PathBuf {
+        let out = sync_git_command()
+            .args(["rev-parse", "--git-path", "info/exclude"])
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        let p = PathBuf::from(String::from_utf8(out.stdout).unwrap().trim());
+        if p.is_absolute() { p } else { repo.join(p) }
+    }
+
+    fn porcelain_status(repo: &Path) -> String {
+        let out = sync_git_command()
+            .args(["status", "--porcelain"])
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn worktrees_entry_count(repo: &Path) -> usize {
+        std::fs::read_to_string(exclude_file(repo))
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| l.trim() == ".worktrees/")
+            .count()
+    }
+
+    #[tokio::test]
+    async fn create_worktree_under_dot_worktrees_keeps_status_clean() {
+        let tmp = TempDir::new("wt-clean");
+        let repo = init_repo(&tmp, "repo");
+        let dest = repo.join(".worktrees/feat-a");
+
+        git_create_worktree(s(&repo), s(&dest), "feat/a".into(), true).await.unwrap();
+
+        assert_eq!(porcelain_status(&repo), "");
+        assert_eq!(worktrees_entry_count(&repo), 1);
+    }
+
+    #[tokio::test]
+    async fn create_second_worktree_does_not_duplicate_exclude_entry() {
+        let tmp = TempDir::new("wt-dup");
+        let repo = init_repo(&tmp, "repo");
+        git_create_worktree(s(&repo), s(&repo.join(".worktrees/a")), "feat/a".into(), true)
+            .await
+            .unwrap();
+        git_create_worktree(s(&repo), s(&repo.join(".worktrees/b")), "feat/b".into(), true)
+            .await
+            .unwrap();
+
+        assert_eq!(worktrees_entry_count(&repo), 1);
+    }
+
+    #[tokio::test]
+    async fn create_worktree_outside_dot_worktrees_leaves_exclude_untouched() {
+        let tmp = TempDir::new("wt-outside");
+        let repo = init_repo(&tmp, "repo");
+        let dest = tmp.0.join("elsewhere");
+
+        git_create_worktree(s(&repo), s(&dest), "feat/o".into(), true).await.unwrap();
+
+        assert_eq!(worktrees_entry_count(&repo), 0);
+    }
+
+    #[tokio::test]
+    async fn exclude_without_trailing_newline_is_preserved() {
+        let tmp = TempDir::new("wt-nonl");
+        let repo = init_repo(&tmp, "repo");
+        let file = exclude_file(&repo);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "foo").unwrap();
+
+        git_create_worktree(s(&repo), s(&repo.join(".worktrees/x")), "feat/x".into(), true)
+            .await
+            .unwrap();
+
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "foo\n.worktrees/\n");
+    }
+
+    #[tokio::test]
+    async fn exclude_with_non_utf8_content_is_not_overwritten() {
+        let tmp = TempDir::new("wt-latin1");
+        let repo = init_repo(&tmp, "repo");
+        let file = exclude_file(&repo);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"# caf\xe9\nfoo\n").unwrap();
+
+        git_create_worktree(s(&repo), s(&repo.join(".worktrees/x")), "feat/x".into(), true)
+            .await
+            .unwrap();
+
+        assert_eq!(std::fs::read(&file).unwrap(), b"# caf\xe9\nfoo\n.worktrees/\n");
+    }
+
+    #[tokio::test]
+    async fn exclude_works_when_project_is_a_linked_worktree() {
+        let tmp = TempDir::new("wt-linked");
+        let repo = init_repo(&tmp, "repo");
+        let linked = tmp.0.join("linked");
+        git_create_worktree(s(&repo), s(&linked), "feat/l".into(), true).await.unwrap();
+        let linked = linked.canonicalize().unwrap();
+
+        git_create_worktree(s(&linked), s(&linked.join(".worktrees/x")), "feat/lx".into(), true)
+            .await
+            .unwrap();
+
+        assert_eq!(porcelain_status(&linked), "");
+    }
+
     #[tokio::test]
     async fn create_worktree_with_new_branch_returns_its_record() {
         let tmp = TempDir::new("create-new");
@@ -1641,6 +2328,67 @@ locked
             .await
             .expect("create from existing branch");
         assert_eq!(info.branch.as_deref(), Some("existing"));
+    }
+
+    #[tokio::test]
+    async fn create_worktree_from_remote_branch_creates_tracking_local_branch_without_switching_existing_worktrees() {
+        let tmp = TempDir::new("create-remote");
+        let repo = init_repo(&tmp, "repo");
+        let remote = tmp.0.join("origin.git");
+        let remote_path = s(&remote);
+        git_sync(&tmp.0, &["init", "--bare", "--initial-branch=main", &remote_path]);
+        git_sync(&repo, &["remote", "add", "origin", &remote_path]);
+        git_sync(&repo, &["push", "origin", "main"]);
+        git_sync(&repo, &["branch", "feature/remote"]);
+        git_sync(&repo, &["push", "origin", "feature/remote"]);
+        git_sync(&repo, &["branch", "-D", "feature/remote"]);
+
+        let sibling = tmp.0.join("sibling");
+        git_create_worktree(s(&repo), s(&sibling), "existing".into(), true)
+            .await
+            .expect("create existing sibling worktree");
+        let destination = tmp.0.join("remote-worktree");
+
+        let info = git_create_worktree(
+            s(&repo),
+            s(&destination),
+            "origin/feature/remote".into(),
+            false,
+        )
+        .await
+        .expect("create worktree from remote branch");
+
+        assert_eq!(info.branch.as_deref(), Some("feature/remote"));
+        assert_eq!(
+            git_output(&destination, &["symbolic-ref", "--short", "HEAD"]),
+            "feature/remote"
+        );
+        assert_eq!(
+            git_output(&destination, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
+            "origin/feature/remote"
+        );
+        let worktrees = git_list_worktrees(s(&repo)).await.expect("list worktrees");
+        for (path, expected_branch) in [
+            (&repo, "main"),
+            (&sibling, "existing"),
+            (&destination, "feature/remote"),
+        ] {
+            let worktree = worktrees
+                .iter()
+                .find(|worktree| {
+                    canonical_or_raw(Path::new(&worktree.path)) == canonical_or_raw(path)
+                })
+                .expect("worktree path should be listed");
+            assert_eq!(worktree.branch.as_deref(), Some(expected_branch));
+        }
+        assert_eq!(
+            git_output(&repo, &["symbolic-ref", "--short", "HEAD"]),
+            "main"
+        );
+        assert_eq!(
+            git_output(&sibling, &["symbolic-ref", "--short", "HEAD"]),
+            "existing"
+        );
     }
 
     #[tokio::test]

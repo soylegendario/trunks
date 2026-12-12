@@ -2,6 +2,7 @@
   import { untrack } from "svelte";
   import {
     gitCancelCommitHistory,
+    gitFetchAllRemotes,
     gitGetCommitHistory,
     gitListBranches,
     type GitBranchInfo,
@@ -32,6 +33,7 @@
   let branches = $state<GitBranchInfo[]>([]);
   let history = $state<HistoryState>(emptyHistory(""));
   let loading = $state(false);
+  let refreshingRemotes = $state(false);
   let error = $state<string | null>(null);
   let activeRequest: string | null = null;
   let counter = 0;
@@ -115,6 +117,23 @@
     baseByWorktree = next;
   }
 
+  async function refreshRemotes() {
+    const path = worktreePath;
+    if (!path || refreshingRemotes) return;
+    refreshingRemotes = true;
+    error = null;
+    try {
+      await gitFetchAllRemotes(path);
+      if (worktreePath !== path) return;
+      branches = await gitListBranches(path);
+      await load(false);
+    } catch (e) {
+      error = String(e);
+    } finally {
+      refreshingRemotes = false;
+    }
+  }
+
   const fmtDate = (t: number) => new Date(t * 1000).toLocaleDateString();
 
   type Section = { title: string | null; commits: GitCommitInfo[] };
@@ -144,6 +163,12 @@
         {/each}
       </select>
     </label>
+    <button
+      onclick={refreshRemotes}
+      disabled={loading || refreshingRemotes || !worktreePath}
+      title="Fetch all remotes and prune deleted branches"
+      aria-label="Fetch all remotes and prune deleted branches"
+    >{refreshingRemotes ? "…" : "⇣"}</button>
     <button onclick={() => load(false)} disabled={loading || !worktreePath} title="Refresh">↻</button>
   </div>
 
@@ -214,7 +239,7 @@
   .group { padding: 4px 10px; background: #161b22; color: #8b949e; border-top: 1px solid #30363d; border-bottom: 1px solid #30363d; position: sticky; top: 0; }
   .row { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; padding: 3px 10px; width: 100%; background: none; border: 0; font: inherit; text-align: left; cursor: pointer; color: inherit; }
   .row:hover, .row:focus-visible { background: #161b22; outline: none; }
-  .hash { font-family: monospace; color: #9448f8; }
+  .hash { font-family: monospace; color: var(--accent-primary, #9448f8); }
   .subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c9d1d9; }
   .meta { grid-column: 2; color: #6e7681; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .more { margin: 8px 10px; background: none; border: 1px solid #30363d; color: #c9d1d9; cursor: pointer; padding: 4px 8px; }

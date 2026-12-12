@@ -9,10 +9,9 @@ use db::{
 };
 use pty::{get_system_info, pty_create, pty_kill, pty_list, pty_resize, pty_write, PtyManager};
 use git::{
-    git_create_worktree, git_get_diff, git_get_status, git_list_branches, git_list_files,
-    git_cancel_commit_history, git_get_commit_diff, git_get_commit_history, git_list_worktrees,
-    git_read_file,
-    git_remove_worktree, git_validate_repo,
+    git_cancel_commit_history, git_create_worktree, git_fetch_all_remotes, git_get_commit_diff,
+    git_get_commit_history, git_get_diff, git_get_status, git_list_branches, git_list_files,
+    git_list_worktrees, git_read_file, git_remove_worktree, git_validate_repo, git_write_file,
 };
 use snapshots::{
     default_snapshot_dir, snapshot_clear_all, snapshot_delete, snapshot_load, snapshot_reconcile,
@@ -23,7 +22,9 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(PtyManager::new())
         .setup(|app| {
             let db_path = get_default_db_path(app.handle());
@@ -57,6 +58,7 @@ pub fn run() {
             snapshot_reconcile,
             git_validate_repo,
             git_list_worktrees,
+            git_fetch_all_remotes,
             git_list_branches,
             git_create_worktree,
             git_remove_worktree,
@@ -67,6 +69,7 @@ pub fn run() {
             git_get_diff,
             git_list_files,
             git_read_file,
+            git_write_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

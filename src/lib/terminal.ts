@@ -14,6 +14,10 @@ import {
   restoreSnapshotGuarded,
   shouldRestoreSnapshot,
 } from "./snapshot-logic";
+import { themeStore } from "./theme.svelte";
+import { getThemeTerminalColors, type ThemeColors, type ThemeId } from "./theme-logic";
+import { getWindowsTerminalShortcut } from "./terminal-keyboard-logic";
+import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
@@ -68,21 +72,31 @@ export class TerminalSession {
   private restorePromise: Promise<void> | null = null;
   private restoredAltScreen = false;
   private showedSnapshot = false;
+  private unsubscribeTheme: (() => void) | null = null;
+  private onTitleChange?: (title: string) => void;
+  /** False for ephemeral split shells: never captured, never restored. */
+  private readonly snapshots: boolean;
 
   constructor(
     tab: TerminalTab,
-    onStatusChange?: (status: "running" | "stopped") => void
+    onStatusChange?: (status: "running" | "stopped") => void,
+    onTitleChange?: (title: string) => void,
+    options?: { snapshots?: boolean }
   ) {
     this.id = tab.id;
     this.tab = tab;
+    this.snapshots = options?.snapshots ?? true;
     this.capture = new CaptureController({
-      isEnabled: isSnapshotsEnabledLocal,
+      isEnabled: this.snapshots ? isSnapshotsEnabledLocal : () => false,
       capture: () => this.performCapture(),
       now: () => Date.now(),
       schedule: (fn, ms) => setTimeout(fn, ms),
       cancel: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
     });
     this.onStatusChange = onStatusChange;
+    this.onTitleChange = onTitleChange;
+
+    const termColors = getThemeTerminalColors(themeStore.currentThemeId);
 
     this.terminal = new Terminal({
       cursorBlink: true,
@@ -94,14 +108,14 @@ export class TerminalSession {
       theme: {
         background: "#11111b",
         foreground: "#cdd6f4",
-        cursor: "#9448f8",
-        selectionBackground: "#3a1d5e",
+        cursor: termColors.cursor,
+        selectionBackground: termColors.selectionBackground,
         black: "#11111b",
         red: "#f38ba8",
         green: "#a6e3a1",
         yellow: "#f9e2af",
         blue: "#89b4fa",
-        magenta: "#9448f8",
+        magenta: termColors.magenta,
         cyan: "#94e2d5",
         white: "#bac2de",
         brightBlack: "#585b70",
@@ -109,11 +123,22 @@ export class TerminalSession {
         brightGreen: "#a6e3a1",
         brightYellow: "#f9e2af",
         brightBlue: "#89b4fa",
-        brightMagenta: "#aa6dfb",
+        brightMagenta: termColors.brightMagenta,
         brightCyan: "#94e2d5",
         brightWhite: "#a6adc8",
       },
       allowProposedApi: true,
+    });
+
+    this.terminal.onTitleChange((title) => {
+      // Programs that emit an OSC terminal title can identify themselves in the tab.
+      // Empty titles are ignored so a program cannot erase the durable tab identity.
+      const cleaned = title.trim();
+      if (cleaned) this.onTitleChange?.(cleaned);
+    });
+
+    this.unsubscribeTheme = themeStore.subscribeThemeChanges((theme) => {
+      this.updateTheme(theme);
     });
 
     this.fitAddon = new FitAddon();
@@ -123,8 +148,42 @@ export class TerminalSession {
     this.terminal.unicode.activeVersion = "11";
     this.terminal.loadAddon(this.serializeAddon);
 
+    const isWindows = /Windows/i.test(navigator.userAgent);
     // Shift+Enter inserts a newline (LF, like Ctrl+J) instead of submitting with CR
     this.terminal.attachCustomKeyEventHandler((e) => {
+      const windowsShortcut = getWindowsTerminalShortcut(
+        e.key,
+        {
+          isWindows,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          altKey: e.altKey,
+        },
+        this.terminal.hasSelection()
+      );
+      if (windowsShortcut) {
+        if (e.type === "keydown" && this.tab.status === "running" && !this.isDisposed) {
+          if (windowsShortcut === "interrupt") {
+            invoke("pty_write", { id: this.id, data: "\x03" }).catch((err) => {
+              console.error(`Failed to write to PTY ${this.id}:`, err);
+            });
+          } else if (windowsShortcut === "copy") {
+            writeText(this.terminal.getSelection()).catch((err) => {
+              console.error("Failed to copy terminal selection:", err);
+            });
+          } else {
+            readText().then((text) => {
+              if (this.tab.status === "running" && !this.isDisposed) {
+                this.terminal.paste(text);
+              }
+            }).catch((err) => {
+              console.error("Failed to paste into terminal:", err);
+            });
+          }
+        }
+        return false;
+      }
+
       if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
         if (e.type === "keydown" && this.tab.status === "running" && !this.isDisposed) {
           invoke("pty_write", { id: this.id, data: "\n" }).catch((err) => {
@@ -156,6 +215,7 @@ export class TerminalSession {
   }
 
   public async mount(container: HTMLElement) {
+    if (this.isDisposed) return;
     this.terminal.open(container);
     // Canvas renderer draws box-drawing/block glyphs itself (customGlyphs) so k9s lines join,
     // without the WebGL glyph-atlas corruption seen on resize with Claude Code.
@@ -189,12 +249,19 @@ export class TerminalSession {
       }
     });
 
+    // destroy() may have run while the listeners were registering: it could not unlisten them.
+    if (this.isDisposed) {
+      this.disposeListeners();
+      return;
+    }
+
     // Spawn the shell process if running
     if (this.tab.status === "running") {
       await this.startPty();
     } else if (this.tab.isRestored) {
       this.restorePromise = this.restoreSnapshot();
       await this.restorePromise;
+      if (this.isDisposed) return;
       this.terminal.writeln("\x1b[36m[Workspace restored] This terminal tab was restored from a previous session.\x1b[0m");
       if (this.tab.isStale) {
         this.terminal.writeln(`\x1b[33m⚠️ Stale path: '${this.tab.cwd}' (${this.tab.staleReason || "directory not found"}).\x1b[0m`);
@@ -209,6 +276,7 @@ export class TerminalSession {
     try {
       // A snapshot still loading must land (or be skipped) before the shell starts, never after.
       if (this.restorePromise) await this.restorePromise;
+      if (this.isDisposed) return;
       if (this.showedSnapshot) {
         // Leave a restored TUI's alternate screen and reset leftover modes before the new shell.
         this.terminal.write(newShellPrelude(this.restoredAltScreen));
@@ -227,7 +295,10 @@ export class TerminalSession {
         cols,
         rows,
       });
+      // destroy() ran while pty_create was in flight: its pty_kill found nothing, so kill it here.
+      if (this.isDisposed) await invoke("pty_kill", { id: this.id }).catch(() => {});
     } catch (err) {
+      if (this.isDisposed) return;
       this.tab.status = "stopped";
       this.onStatusChange?.("stopped");
       this.terminal.writeln(`\r\n\x1b[31mFailed to start PTY process: ${err}\x1b[0m`);
@@ -237,6 +308,7 @@ export class TerminalSession {
   /** Shows the stored snapshot (if any) above the restored-tab notice. Never throws. */
   private async restoreSnapshot() {
     const restorable = () =>
+      this.snapshots &&
       !this.isDisposed &&
       shouldRestoreSnapshot({
         enabled: isSnapshotsEnabledLocal(),
@@ -329,13 +401,43 @@ export class TerminalSession {
     }, delay);
   }
 
+  public updateTheme(themeOrColors?: ThemeColors | string) {
+    if (this.isDisposed) return;
+    const colors = themeOrColors
+      ? getThemeTerminalColors(themeOrColors)
+      : getThemeTerminalColors(themeStore.currentThemeId);
+    this.terminal.options.theme = {
+      ...this.terminal.options.theme,
+      cursor: colors.cursor,
+      selectionBackground: colors.selectionBackground,
+      magenta: colors.magenta,
+      brightMagenta: colors.brightMagenta,
+    };
+    this.repaint();
+  }
+
   public async restart() {
     this.terminal.clear();
     await this.startPty();
   }
 
+  private disposeListeners() {
+    if (this.unlistenOutput) {
+      this.unlistenOutput();
+      this.unlistenOutput = null;
+    }
+    if (this.unlistenExit) {
+      this.unlistenExit();
+      this.unlistenExit = null;
+    }
+  }
+
   public async destroy() {
     this.isDisposed = true;
+    if (this.unsubscribeTheme) {
+      this.unsubscribeTheme();
+      this.unsubscribeTheme = null;
+    }
     // Wait for an in-flight save so the caller's snapshot delete cannot be overtaken by it.
     await this.capture.dispose();
     if (this.fitTimer) {
@@ -346,14 +448,7 @@ export class TerminalSession {
       clearTimeout(this.repaintTimer);
       this.repaintTimer = null;
     }
-    if (this.unlistenOutput) {
-      this.unlistenOutput();
-      this.unlistenOutput = null;
-    }
-    if (this.unlistenExit) {
-      this.unlistenExit();
-      this.unlistenExit = null;
-    }
+    this.disposeListeners();
     try {
       await invoke("pty_kill", { id: this.id });
     } catch {

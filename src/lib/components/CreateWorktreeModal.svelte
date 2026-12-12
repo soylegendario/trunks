@@ -1,6 +1,13 @@
 <script lang="ts">
-  import { gitListBranches, type GitBranchInfo, type GitWorktreeInfo } from "$lib/git";
+  import { gitFetchAllRemotes, gitListBranches, type GitBranchInfo, type GitWorktreeInfo } from "$lib/git";
   import { projectStore, type ProjectState } from "$lib/projects.svelte";
+  import { pickDirectory } from "$lib/dialog";
+  import { checkPathExists } from "$lib/storage";
+  import {
+    suggestedWorktreePath,
+    worktreePathInContainer,
+    worktreesBrowseStart,
+  } from "$lib/project-logic";
 
   let {
     isOpen = $bindable(false),
@@ -16,10 +23,13 @@
   let selectedBranch = $state("");
   let newBranchName = $state("");
   let customPath = $state("");
+  // Folder chosen with Browse; the destination follows the branch name instead of going stale.
+  let pickedContainer = $state<string | null>(null);
   let openTerminalChecked = $state(true);
 
   let branches = $state<GitBranchInfo[]>([]);
   let isLoadingBranches = $state(false);
+  let isRefreshingRemotes = $state(false);
   let isSubmitting = $state(false);
   let errorMessage = $state<string | null>(null);
 
@@ -28,13 +38,13 @@
     branchMode === "new" ? newBranchName.trim() : selectedBranch.trim()
   );
 
-  // Auto-generate suggested path based on project path and branch name
-  let suggestedPath = $derived.by(() => {
-    if (!project || !effectiveBranch) return "";
-    const sanitizedBranch = effectiveBranch.replace(/[\\/]/g, "-").replace(/[^a-zA-Z0-9._-]/g, "_");
-    const parentDir = project.path.replace(/[\\/][^\\/]+$/, "");
-    return `${parentDir}/${project.name}-${sanitizedBranch}`;
-  });
+  // Default destination: <project>/.worktrees/<branch>
+  let defaultPath = $derived(
+    project ? suggestedWorktreePath(project.path, effectiveBranch) : ""
+  );
+  let suggestedPath = $derived(
+    pickedContainer ? worktreePathInContainer(pickedContainer, effectiveBranch) : defaultPath
+  );
 
   // Track checked-out branches
   let checkedOutBranches = $derived.by(() => {
@@ -52,13 +62,15 @@
       errorMessage = null;
       newBranchName = "";
       customPath = "";
+      pickedContainer = null;
       branchMode = "new";
       loadBranches();
     }
   });
 
-  async function loadBranches() {
+  async function loadBranches(preserveSelection = false) {
     if (!project) return;
+    const previousSelection = preserveSelection ? selectedBranch : null;
     isLoadingBranches = true;
     try {
       const list = await gitListBranches(project.path);
@@ -68,7 +80,9 @@
       branches = [...local, ...remote];
 
       const available = branches.find((b) => !checkedOutBranches.has(b.name));
-      if (available) {
+      if (previousSelection && branches.some((b) => b.name === previousSelection)) {
+        selectedBranch = previousSelection;
+      } else if (available) {
         selectedBranch = available.name;
       } else if (branches.length > 0) {
         selectedBranch = branches[0].name;
@@ -76,8 +90,45 @@
     } catch (err: any) {
       console.warn("Could not load branches:", err);
       branches = [];
+      errorMessage = String(err);
     } finally {
       isLoadingBranches = false;
+    }
+  }
+
+  async function handleRefreshRemotes() {
+    if (!project || isRefreshingRemotes) return;
+    const repoPath = project.path;
+    isRefreshingRemotes = true;
+    errorMessage = null;
+    try {
+      await gitFetchAllRemotes(repoPath);
+      if (project?.path === repoPath) await loadBranches(true);
+    } catch (err) {
+      errorMessage = String(err);
+    } finally {
+      isRefreshingRemotes = false;
+    }
+  }
+
+  async function handleBrowse() {
+    if (!project) return;
+    if (!effectiveBranch) {
+      errorMessage = "Enter a branch name first.";
+      return;
+    }
+    const start = worktreesBrowseStart(project.path);
+    let startDir = project.path;
+    try {
+      if (await checkPathExists(start)) startDir = start;
+    } catch {
+      // fall back to the project root
+    }
+    const picked = await pickDirectory(startDir);
+    if (picked) {
+      pickedContainer = picked;
+      customPath = "";
+      errorMessage = null;
     }
   }
 
@@ -135,10 +186,8 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if isOpen && project}
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="modal-backdrop" onclick={handleClose}>
-    <div class="modal-dialog" onclick={(e) => e.stopPropagation()}>
+  <div class="modal-backdrop">
+    <div class="modal-dialog">
       <div class="modal-header">
         <h3>Create Git Worktree</h3>
         <button class="close-btn" onclick={handleClose} disabled={isSubmitting}>×</button>
@@ -183,7 +232,19 @@
           </div>
         {:else}
           <div class="form-group">
-            <label for="existing-branch-select">Select Branch</label>
+            <div class="branch-select-label">
+              <label for="existing-branch-select">Select Branch</label>
+              <button
+                type="button"
+                class="btn secondary refresh-branches"
+                onclick={handleRefreshRemotes}
+                disabled={isLoadingBranches || isRefreshingRemotes || isSubmitting}
+                title="Fetch all remotes and prune deleted branches"
+                aria-label="Fetch all remotes and prune deleted branches"
+              >
+                {isRefreshingRemotes ? "Fetching…" : "↻ Fetch remotes"}
+              </button>
+            </div>
             {#if isLoadingBranches}
               <div class="loading-hint">Loading project branches...</div>
             {:else if branches.length === 0}
@@ -210,16 +271,28 @@
             Destination Directory
             <span class="sub-label">(Absolute path on disk)</span>
           </label>
-          <input
-            id="worktree-path-input"
-            type="text"
-            placeholder={suggestedPath || "/path/to/worktree"}
-            bind:value={customPath}
-            disabled={isSubmitting}
-          />
+          <div class="path-row">
+            <input
+              id="worktree-path-input"
+              type="text"
+              placeholder={suggestedPath || "<project>/.worktrees/<branch>"}
+              bind:value={customPath}
+              disabled={isSubmitting}
+            />
+            <button
+              type="button"
+              class="btn secondary icon-btn"
+              onclick={handleBrowse}
+              disabled={isSubmitting}
+              title="Browse folders"
+              aria-label="Browse folders"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>
+            </button>
+          </div>
           {#if !customPath.trim() && suggestedPath}
             <span class="path-preview">
-              Suggested: <code>{suggestedPath}</code>
+              {pickedContainer ? "Selected" : "Suggested"}: <code>{suggestedPath}</code>
             </span>
           {/if}
         </div>
@@ -382,7 +455,7 @@
 
   .mode-btn.active {
     background: #313244;
-    color: #9448f8;
+    color: var(--accent-primary, #9448f8);
     font-weight: 600;
   }
 
@@ -401,10 +474,39 @@
     gap: 6px;
   }
 
+  .branch-select-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .refresh-branches {
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
   .sub-label {
     font-size: 11px;
     color: #a6adc8;
     font-weight: normal;
+  }
+
+  .path-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .icon-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 10px;
+  }
+
+  .path-row input {
+    flex: 1;
+    min-width: 0;
   }
 
   .form-group input,
@@ -421,7 +523,7 @@
 
   .form-group input:focus,
   .form-group select:focus {
-    border-color: #9448f8;
+    border-color: var(--accent-primary, #9448f8);
   }
 
   .loading-hint,
@@ -437,7 +539,7 @@
   }
 
   .path-preview code {
-    color: #9448f8;
+    color: var(--accent-primary, #9448f8);
     background: #11111b;
     padding: 2px 5px;
     border-radius: 3px;
@@ -495,12 +597,12 @@
   }
 
   .btn.primary {
-    background: #9448f8;
+    background: var(--accent-primary, #9448f8);
     color: #ffffff;
   }
 
   .btn.primary:hover:not(:disabled) {
-    background: #aa6dfb;
+    background: var(--accent-hover, #aa6dfb);
   }
 
   .btn:disabled {
