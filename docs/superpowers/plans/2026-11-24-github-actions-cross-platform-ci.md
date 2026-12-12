@@ -2,82 +2,80 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add pull request CI that produces temporary native bundles for Linux, macOS, and Windows, plus tag-triggered GitHub Releases with unsigned bundles for all three systems.
+> **Revision 2026-12-12:** revised after automatic versioning landed. See the spec's revision note for what changed (draft-then-publish release, Ubuntu 22.04, verify-only on `main`, arm64-only macOS).
 
-**Architecture:** Keep verification and pull request builds read-only in a CI workflow. Use a separate version-tag workflow for release publication, with write permission limited to its publishing job. Both workflows build on native operating-system runners; no application code or bundle configuration changes.
+**Goal:** Add pull request CI that produces temporary native bundles for Linux, macOS, and Windows, plus tag-triggered releases that build unsigned bundles for all three systems and publish them only when every build succeeded.
 
-**Tech Stack:** GitHub Actions, Node.js/npm, stable Rust, Tauri CLI 2, `tauri-apps/tauri-action` for releases, `actions/upload-artifact` for temporary CI bundles.
+**Architecture:** `ci.yml` (read-only) verifies PRs and `main` and builds PR bundles. `release.yml` runs on `v*` tags (pushed by `automatic-versioning.yml` with `RELEASE_TOKEN`): validate, create draft pre-release, build the native matrix into the draft, publish.
+
+**Tech Stack:** GitHub Actions, Node 24, stable Rust, Tauri CLI 2, `tauri-apps/tauri-action` (SHA-pinned), `actions/upload-artifact`, `gh` CLI, `actionlint`.
 
 **Spec:** [`docs/superpowers/specs/2026-11-24-github-actions-cross-platform-ci-design.md`](../specs/2026-11-24-github-actions-cross-platform-ci-design.md)
 
 ## Global Constraints
 
-- Pull request CI runs with read-only repository permissions and no secrets.
-- Use standard hosted native runners: `ubuntu-24.04` x64, `macos-15` arm64, and `windows-2022` x64.
-- Temporary CI artifacts have a 7-day retention period.
-- Publish a GitHub Release only for tags matching `v*` and only when the tag equals the app version prefixed with `v`.
-- Release assets have no Developer ID, Authenticode, ad-hoc, or notarization setup; document the unsigned macOS Gatekeeper limitation.
-- Keep `src-tauri/tauri.conf.json` bundle targets unchanged (`all`); do not add dependencies or modify application code.
-- Never commit or expose signing credentials. The tag publishing job alone may have `contents: write`.
+- PR CI runs with `contents: read`, no secrets, and works for fork PRs.
+- Runners: `ubuntu-22.04`, `macos-15` (arm64), `windows-2022`. Use `--locked` for every `cargo` command.
+- PR artifacts: `retention-days: 7`, `if-no-files-found: error`.
+- Release only for tags `v<major>.<minor>.<patch>` equal to the shared manifest version; the release is a draft pre-release until all builds succeed.
+- No Developer ID, Authenticode, ad-hoc signature, or notarization; document the unsigned limitations in the release notes.
+- Keep `bundle.targets` as `all`; no dependency or application code changes.
+- Write permission only on the release jobs that need it (`draft`, `build`, `publish`), never in `ci.yml`.
+- Pin non-GitHub-owned actions to commit SHAs.
 
 ## Review Focus
 
-- Fork pull requests cannot access secrets or publish releases; verify `pull_request` uses read-only permissions.
-- A mismatched version tag fails before the publishing job starts; test matching and mismatching tag values.
-- Concurrent matrix jobs for one tag all upload assets to the same release without overwriting assets from another OS.
-- Each platform produces at least one bundle; missing output fails instead of uploading an empty artifact.
-- macOS release assets remain unsigned and unnotarized, and user-facing notes explain Gatekeeper may block or flag downloaded builds.
+- A tag mismatch fails in `validate` before any release exists.
+- Re-running a failed matrix job does not duplicate or delete other platforms' assets, and the release never becomes public while a build is missing.
+- The release workflow really starts from the tag pushed by the versioning workflow (the `RELEASE_TOKEN` PAT is what makes that work).
+- `[skip ci]` release commits are not verified by `ci.yml`; confirm the tag build covers them.
+- Windows paths in the artifact upload step and the Linux package list for 22.04.
 
 ---
 
 ## File map
 
-- Create `.github/workflows/ci.yml` for PR and `main` checks, native bundle builds, and short-lived workflow artifacts.
-- Create `.github/workflows/release.yml` for tag validation and GitHub Release publication.
-- Modify `docs/superpowers/specs/2026-11-24-github-actions-cross-platform-ci-design.md` only if implementation uncovers a necessary design change; do not silently broaden release/signing scope.
+- Create `.github/workflows/ci.yml`.
+- Create `.github/workflows/release.yml`.
+- Modify `scripts/auto-version.ts` (new `verify <tag>` command) and `unit-tests/auto-version.test.ts`.
+- Modify `README.md` (installing unsigned builds) and `AGENTS.md` (handoff, after implementation).
+- Modify the spec only if implementation uncovers a necessary design change.
 
-### Task 1: Add pull request CI and temporary OS artifacts
+### Task 1: Pull request CI and temporary OS artifacts
 
-**Files:**
-- Create: `.github/workflows/ci.yml`
+**Files:** Create `.github/workflows/ci.yml`
 
-**Interfaces:**
-- Triggers: `pull_request` and `push` to `main`.
-- Verification job: Ubuntu, Node 22, stable Rust; runs the repository's frontend and Rust checks/tests.
-- Build job: native runner matrix, `npm run tauri build`, then uploads bundle output as one artifact per OS.
+- [ ] Triggers `pull_request` and `push` to `main`; `permissions: contents: read`; concurrency group per ref cancelling superseded PR runs.
+- [ ] `verify` job on `ubuntu-22.04`: checkout, Node 24, stable Rust, Rust cache, Linux Tauri prerequisites; run `npm ci`, `npm run check`, `npm run test:unit`, `cargo check --locked`, `cargo test --locked` (manifest `src-tauri/Cargo.toml`).
+- [ ] `build` job, matrix `ubuntu-22.04` / `macos-15` / `windows-2022`, `fail-fast: false`, `if: github.event_name == 'pull_request'`: platform prerequisites, `npm ci`, `npm run tauri build`, upload `src-tauri/target/release/bundle/**` as `trunks-<os>` with the retention and missing-file settings above.
+- [ ] Confirm the bundle output paths and that a fork PR needs no secret.
 
-- [ ] Define workflow triggers and `permissions: contents: read`; set matrix `fail-fast: false`.
-- [ ] Add an Ubuntu verification job with checkout, Node 22, stable Rust, and required Linux system dependencies; run `npm ci`, `npm run check`, `npm run test:unit`, `cargo check --manifest-path src-tauri/Cargo.toml`, and `cargo test --manifest-path src-tauri/Cargo.toml`.
-- [ ] Add native matrix builds for `ubuntu-24.04`, `macos-15`, and `windows-2022`; install each runner's Tauri prerequisites and Node/Rust toolchains, then run `npm ci` and `npm run tauri build`.
-- [ ] Upload `src-tauri/target/release/bundle/**` as distinctly named OS artifacts with `retention-days: 7` and `if-no-files-found: error`.
-- [ ] Review the workflow for valid YAML, least-privilege permissions, correct paths on Windows, and behavior that requires no secrets.
+### Task 2: Tag/manifest verification command (TDD)
 
-### Task 2: Publish unsigned bundles from version tags
+**Files:** Modify `scripts/auto-version.ts`, `unit-tests/auto-version.test.ts`
 
-**Files:**
-- Create: `.github/workflows/release.yml`
+- [ ] Write failing tests: a tag matching all five manifests passes; a tag differing from any manifest fails; a malformed tag (`v1.2`, `1.2.3`, `v1.2.3-rc1`) fails.
+- [ ] Add a pure `verifyTag(tag, manifestVersion)` plus a `verify <tag>` CLI command reusing the existing manifest reader; make the tests pass.
+- [ ] Run `npm run test:unit`.
 
-**Interfaces:**
-- Trigger: pushes of tags matching `v*`.
-- Version gate: compare the tag to `v` plus the shared version in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`.
-- Publish: native three-OS build matrix using the official Tauri GitHub Action; each job uploads its bundle to the release for the triggering tag.
+### Task 3: Release workflow (draft, build, publish)
 
-- [ ] Define tag-only trigger and workflow-level `contents: read`; grant `contents: write` only to the publish job.
-- [ ] Add a validation job that checks the tag syntax and verifies all three project version declarations match it; fail before any release is created if they differ.
-- [ ] Add the native OS matrix and platform prerequisites. Use a reviewed, immutable commit SHA for `tauri-apps/tauri-action`; provide the triggering tag and release name so matrix jobs update the same release.
-- [ ] Do not pass signing or notarization secrets or set signing identity variables. Add release notes stating that macOS downloads are unsigned and may be blocked or flagged by Gatekeeper.
-- [ ] Ensure the release job runs only after version validation, and that its assets are the OS bundle outputs rather than temporary workflow artifacts.
-- [ ] Review re-run behavior so a failed tag build can be re-run without duplicating or deleting assets from other matrix jobs.
+**Files:** Create `.github/workflows/release.yml`
 
-### Task 3: Validate workflow behavior and handoff
+- [ ] Triggers: `push` tags `v*`, and `workflow_dispatch` with inputs `tag` (required, existing tag) and `publish` (boolean, default `false`). Workflow-level `contents: read`.
+- [ ] `validate`: check out the tag, run `node scripts/auto-version.ts verify <tag>`.
+- [ ] `draft` (`contents: write`, `needs: validate`): create the draft pre-release for the tag with the unsigned-build notes, or reuse the existing draft on re-run; expose the release id.
+- [ ] `build` (`contents: write`, `needs: draft`, same OS matrix, `fail-fast: false`): build with the SHA-pinned `tauri-apps/tauri-action` uploading to the draft by `releaseId` (fall back to `gh release upload --clobber` if the pinned action cannot target an existing release).
+- [ ] `publish` (`contents: write`, `needs: build`): only on tag pushes or when `publish` is true, mark the release as published while keeping the pre-release flag if the major is 0. A failed build leaves the draft untouched.
+- [ ] Review re-run behavior: re-running one failed matrix job must not remove other platforms' assets.
 
-**Files:**
-- Modify: `AGENTS.md` current project status after CI is merged or accepted, following repository handoff protocol.
-- Modify: this plan as tasks are completed.
+### Task 4: Validate, document, hand off
 
-- [ ] Run a workflow linter (`actionlint`) against both YAML files; fix all reported errors.
-- [ ] Validate both matching and mismatching version-tag cases without publishing a release.
-- [ ] Push a test branch/PR and confirm verification runs, all three native jobs build, and each job exposes a non-empty artifact with 7-day retention.
-- [ ] Do not create a disposable public release for testing. Validate the publish flow on the next intended version tag, or leave release execution pending until the user chooses to publish a version.
-- [ ] Record actual check names and the unsigned macOS download limitation; do not record Windows/Linux manual runtime acceptance as passed.
-- [ ] Update project status and mark completed plan items; report any platform runner/build failures with logs and next steps.
+**Files:** Modify `README.md`, `AGENTS.md`, this plan
+
+- [ ] Run `actionlint` on both workflows and fix every report.
+- [ ] Open a PR and confirm verify runs, all three native builds pass, and each artifact is non-empty and expires in 7 days; confirm `main` pushes run verify only.
+- [ ] Exercise the release flow with `workflow_dispatch` on an existing tag with `publish: false`; confirm a complete draft with all three platforms and that nothing is public. Delete the draft afterwards.
+- [ ] Leave the first public release for the next intended `feat:`/`fix:` merge; do not create a disposable public release. After that run, verify the tag fired `release.yml`.
+- [ ] Add a README section on installing unsigned builds (SmartScreen, Gatekeeper/`xattr -cr`, Linux packages, arm64-only macOS).
+- [ ] Record the real check names in `AGENTS.md` and update status; do not record Windows/Linux runtime acceptance as passed.

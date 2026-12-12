@@ -1,65 +1,88 @@
-# Cross-platform GitHub Actions CI — Design (short)
+# Cross-platform GitHub Actions CI and releases — Design (short)
 
-Issue: proposed. Size: small change (GitHub Actions workflows only; no application code changes).
+Issue: proposed. Size: small change (GitHub Actions workflows, one small script command, docs; no application code changes).
+
+> **Revision 2026-12-12:** updated after `automatic-versioning.yml` landed (PRs #47/#48). Changes from the original design: the release is created as a draft and published only when every platform build succeeds; Linux builds on `ubuntu-22.04`; `main` pushes run verification only; macOS is arm64 only by decision; release tags come from the versioning workflow.
 
 ## Intent and why
 
-Build Trunks on native Linux, macOS, and Windows runners so pull requests can catch platform-specific compilation and packaging failures and provide installers that reviewers can download for testing.
+Build Trunks on native Linux, macOS, and Windows runners so pull requests catch platform-specific compilation and packaging failures, provide installers that can be downloaded for testing (Windows/Linux manual acceptance is still pending), and publish versioned, unsigned installers to GitHub Releases when the versioning workflow tags a version.
 
 ## Goals
 
-- Run frontend checks and unit tests, plus Rust checks and tests, on pull requests.
-- Build a native Tauri bundle for Linux, macOS, and Windows.
-- Publish a separate downloadable workflow artifact for each operating system.
-- Keep pull request artifacts temporary and publish versioned bundles to GitHub Releases when a version tag is pushed.
+- Run frontend checks and unit tests, plus Rust checks and tests, on pull requests and `main` pushes.
+- On pull requests, build a native Tauri bundle for Linux, macOS, and Windows and expose one temporary downloadable artifact per OS.
+- On a `v*` tag, build the same three bundles and publish them as one GitHub Release, never leaving a half-populated public release.
 
 ## Non-goals / anti-goals
 
-- Do not sign or notarize macOS or Windows packages; release publication must not require signing secrets.
-- Do not claim that a successful build proves runtime behavior on that operating system. Windows and Linux still need manual acceptance.
-- Do not add a self-hosted runner, paid larger runner, or third-party CI service.
+- Do not sign or notarize macOS or Windows packages; no signing secrets are required.
+- Do not claim a successful build proves runtime behavior. Windows and Linux still need manual acceptance.
+- No self-hosted runner, paid larger runner, or third-party CI service.
+- No Intel macOS (`x86_64`) or universal build, and no Linux/Windows ARM build, for now. Document the limitation in the release notes.
+- No auto-updater, no package-manager publishing (winget, Homebrew, apt).
 
 ## Constraints
 
-- GitHub Actions standard hosted runners are free for this public repository; use standard runners only.
-- Use native runners: Ubuntu x64, macOS arm64, and Windows x64. Do not cross-compile desktop bundles between operating systems.
+- Standard hosted runners only (free for this public repository): `ubuntu-22.04` x64, `macos-15` arm64, `windows-2022` x64. No cross-compilation between operating systems.
+- Linux is built on 22.04 deliberately: an AppImage built on a newer distro requires a newer glibc and will not run on older ones. Tauri 2 needs `webkit2gtk-4.1`, which 22.04 provides.
 - Tauri's Linux system libraries must be installed before building.
-- `src-tauri/tauri.conf.json` currently sets `bundle.targets` to `all`; retain that behavior.
-- Pull request workflows must work without repository secrets, including pull requests from forks.
-- Restrict workflow token permissions to read-only unless a job needs more.
+- `src-tauri/tauri.conf.json` keeps `bundle.targets: "all"` (Linux: deb, rpm, AppImage; macOS: app, dmg; Windows: MSI and NSIS).
+- Release profile uses `lto = true` and `codegen-units = 1`, so builds are slow: cache Rust builds and use `--locked` everywhere so a `Cargo.lock` that is out of sync fails CI.
+- Pull request workflows must work without secrets, including pull requests from forks, and with read-only permissions.
+- The versioning workflow pushes tags with the `RELEASE_TOKEN` PAT. This is required: tags pushed with the default `GITHUB_TOKEN` do not trigger other workflows, so the release workflow would never start.
+- The release commit made by the versioning workflow carries `[skip ci]`; it is not verified by `ci.yml`. The tag build is the verification for that commit.
 
 ## Approaches considered
 
-- **A (chosen):** Keep pull request CI read-only and use a separate tag-triggered release workflow. Both build on the native three-OS matrix; PR builds upload workflow artifacts with 7-day retention, while version-tag builds publish bundles to a GitHub Release. This keeps write permissions out of PR workflows and provides both review builds and durable release downloads.
-- **B (rejected):** Run checks on Linux only and produce no per-OS packages. Cheaper in runner time, but it misses the requested OS-specific bundles and platform build failures.
-- **C (rejected):** Give one workflow write permissions for both PR CI and releases. It is simpler to maintain, but unnecessarily broadens the permissions of the workflow that handles pull requests.
+- **A (chosen):** Read-only `ci.yml` for PRs and `main`; separate tag-triggered `release.yml` with a draft-then-publish flow. Keeps write permission out of PR workflows and avoids duplicate or partial releases.
+- **B (rejected):** Linux-only checks with no per-OS packages. Misses OS-specific failures and the installers needed for manual acceptance.
+- **C (rejected):** One workflow with write permission for both PR CI and releases. Broadens the permission of the workflow that handles pull requests.
+- **D (rejected):** Three matrix jobs each creating or updating the release by tag. Parallel jobs can race and create duplicate releases, and a failed job leaves a public half-release.
 
 ## Design
 
-- Add a CI workflow triggered by pull requests and pushes to `main`.
-- Verification job on Ubuntu runs `npm ci`, `npm run check`, `npm run test:unit`, `cargo check --manifest-path src-tauri/Cargo.toml`, and `cargo test --manifest-path src-tauri/Cargo.toml`. The native Tauri build runs the frontend production build on each OS, so do not repeat `npm run build` as a separate CI step.
-- CI build job uses a matrix of `ubuntu-24.04`, `macos-15`, and `windows-2022`, installs the platform prerequisites and project dependencies, then runs `npm run tauri build`.
-- Upload files under `src-tauri/target/release/bundle/` as distinct artifacts named for the OS, retaining them for 7 days. Configure upload to fail if no bundle files are found rather than silently producing an empty artifact.
-- Add a separate release workflow triggered by version tags matching `v*`. It builds all three native bundles and publishes them to a GitHub Release for that tag.
-- Release assets are unsigned and macOS packages are not notarized. The release workflow requires no signing secrets and receives `contents: write`; pull request CI has read-only permissions.
-- Unsigned macOS downloads may be blocked or flagged by Gatekeeper. Do not add an ad-hoc or Developer ID signature to work around this; document the limitation for testers.
-- A tag must identify the same application version configured for the build; mismatches fail instead of publishing misleading asset names.
-- No application files, dependency versions, or bundle targets change.
+### `ci.yml` — triggers: `pull_request`, `push` to `main`
+
+- `permissions: contents: read`; `concurrency` cancels superseded runs of the same PR.
+- **verify** (Ubuntu 22.04, Node 24, stable Rust, Rust cache): `npm ci`, `npm run check`, `npm run test:unit`, `cargo check --locked --manifest-path src-tauri/Cargo.toml`, `cargo test --locked --manifest-path src-tauri/Cargo.toml`. The Tauri build runs `npm run build`, so do not repeat it.
+- **build** (matrix `ubuntu-22.04`, `macos-15`, `windows-2022`; `fail-fast: false`; **pull requests only**, `needs: verify` is not required so failures surface in parallel): install platform prerequisites, `npm ci`, `npm run tauri build`, upload `src-tauri/target/release/bundle/**` as one artifact per OS, `retention-days: 7`, `if-no-files-found: error`.
+- Pushes to `main` run verify only: the same code was already built in the PR, and the tag build follows when a release is cut.
+
+### `release.yml` — trigger: push of tags `v*` (plus `workflow_dispatch` for dry runs)
+
+- Workflow-level `permissions: contents: read`; `contents: write` only on the jobs that create, upload to, or publish the release.
+- **validate:** tag must match `^v\d+\.\d+\.\d+$` and equal `v` plus the version shared by `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, and `src-tauri/tauri.conf.json`. Reuses the existing manifest-sync check in `scripts/auto-version.ts` through a new `verify <tag>` command. Mismatch fails before anything is created.
+- **draft:** creates (or, on re-run, reuses) a **draft, pre-release** GitHub Release for the tag with release notes that state the downloads are unsigned and list the platform limitations. Outputs the release id.
+- **build:** the native three-OS matrix builds with `tauri-apps/tauri-action` (pinned to a reviewed commit SHA), uploading to the draft by `releaseId`. Re-running a failed job replaces same-named assets and does not touch other OS assets.
+- **publish:** `needs: build`; runs only if every matrix job succeeded and turns the draft into a published release, keeping the pre-release flag while the major version is 0. If any build fails the release stays a draft and nothing is visible publicly.
+- `workflow_dispatch` takes an existing tag and a `publish` boolean (default `false`) so the whole flow can be exercised and left as a draft without a public release.
+
+### Release notes (unsigned builds)
+
+- **Windows:** SmartScreen shows "unknown publisher"; choose *More info → Run anyway*.
+- **macOS (Apple silicon only):** the app is not signed or notarized; Gatekeeper may report it as blocked or damaged. Do not ad-hoc sign it to work around this; document `xattr -cr` for testers.
+- **Linux:** deb, rpm, and AppImage built on Ubuntu 22.04.
+- Windows/Linux builds are build validation only, not runtime acceptance.
+
+### Third-party actions
+
+Pin non-GitHub-owned actions (`tauri-apps/tauri-action`, Rust toolchain and cache actions) to commit SHAs; GitHub-owned actions use a maintained major tag.
 
 ## Acceptance criteria
 
-- A pull request starts verification and all three native build jobs.
-- A successful run exposes one non-empty artifact per OS, containing the bundle(s) produced by Tauri for that runner.
-- A failing verification or build job fails the workflow.
-- Artifacts expire after 7 days.
-- Pushing a matching `v*` tag creates or updates a GitHub Release containing unsigned bundles for Linux, macOS, and Windows.
-- A tag/version mismatch fails the release workflow; pull request CI cannot publish releases.
-- The workflows succeed without signing secrets. Only the release workflow has permission to write release assets.
-- CI results are described as build validation only; they do not count as manual runtime acceptance for Windows or Linux.
+- A pull request starts verify and all three native builds; a successful run exposes one non-empty artifact per OS that expires after 7 days.
+- A failing verify or build job fails the workflow. `cargo ... --locked` fails when `Cargo.lock` is out of sync.
+- A push to `main` runs verify only and creates no artifacts or releases.
+- A `v*` tag whose version matches the manifests creates a draft pre-release, builds all three OS, and publishes it only after every build succeeded. A tag that does not match fails in `validate` and creates nothing.
+- If a platform build fails, the release remains a draft; re-running the failed job completes it without duplicating or deleting assets from other platforms.
+- `workflow_dispatch` with `publish: false` produces a complete draft that is never public.
+- Pull request CI cannot publish releases and needs no secrets; the release workflow needs no signing secrets.
+- CI results are described as build validation only.
 
 ## Left to the builder
 
-- Choose stable, maintained versions of the official setup/upload actions and pin them according to the repository's security policy.
-- Use the Tauri-documented Ubuntu package list and confirm the bundle output paths for each OS while implementing the workflow.
-- Confirm the exact version-tag/release naming behavior and use a release action that uploads the generated bundles without enabling code signing.
-- Add branch protection requiring the verification and platform build checks only after the workflow's check names are stable; branch protection is not part of this change.
+- Pick maintained versions of the setup/cache/upload actions and the SHA for `tauri-action`; use the Tauri-documented Ubuntu 22.04 package list.
+- Confirm bundle output paths per OS and the exact asset names Tauri produces.
+- Confirm whether `tauri-action` accepts `releaseId` together with the pinned version; if not, upload the bundles with `gh release upload --clobber` instead.
+- Add branch-protection required checks only after the check names are stable. Not part of this change.
