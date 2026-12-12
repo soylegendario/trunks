@@ -35,6 +35,11 @@ jobs:
         with:
           node-version: 24
 
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
       - name: Calculate version
         id: version
         run: node scripts/auto-version.ts calculate >> "$GITHUB_OUTPUT"
@@ -53,8 +58,6 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           node scripts/auto-version.ts apply "$VERSION"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add package.json package-lock.json src-tauri/Cargo.toml src-tauri/Cargo.lock src-tauri/tauri.conf.json
           git commit -m "chore(release): v$VERSION [skip ci]"
           git tag -a "v$VERSION" -m "Trunks v$VERSION"
