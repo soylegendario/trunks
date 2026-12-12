@@ -4,6 +4,8 @@
  
 **A lightweight, local-first desktop workspace for Git projects, worktrees, interactive terminal sessions, and focused file editing.**
  
+🌐 **[Website](https://soylegendario.github.io/trunks.dev/)**
+ 
 Trunks is built for developers who live in the terminal and frequently juggle multiple branches, worktrees, and long-running processes. Instead of fighting heavy, slow IDEs or getting lost in disconnected terminal windows, Trunks organizes real interactive terminal sessions around Git worktrees with crash-resilient persistence, lightweight inspection, and a narrowly scoped editor for existing text files.
  
 ---
