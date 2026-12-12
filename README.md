@@ -184,7 +184,7 @@ This project is developed asynchronously and collaboratively across human develo
  
 ## Changelog
 
-Entries are grouped by date (newest first). Git tags are versioned automatically on merges to `main`; this workflow does not build or publish installers or GitHub Releases.
+Entries are grouped by date (newest first). Git tags are versioned automatically from Conventional Commits on merges to `main`; this workflow does not build or publish installers or GitHub Releases.
 
 ### 2026-12-11
 
@@ -196,7 +196,7 @@ Entries are grouped by date (newest first). Git tags are versioned automatically
 
 ### 2026-12-04
 
-- **Automatic version tags.** The first run tags the current baseline (currently `v0.1.0`); each later merge to `main` increments the minor version and synchronizes the npm, Cargo, and Tauri manifests. Set the desired major in `release-major`; a new major starts at `<major>.0.0`. This workflow creates tags only and does not build or publish installers.
+- **Automatic version tags.** The first run tags the current baseline (currently `v0.1.0`). Afterwards each merge to `main` is versioned from its Conventional Commit title: `feat:` bumps minor; `fix:`, `perf:` and `refactor:` bump patch; `type!:` or a `BREAKING CHANGE:` footer bumps major; `docs:`, `chore:`, `test:` and `ci:` create no version. The npm, Cargo (`Cargo.toml` and `Cargo.lock`) and Tauri manifests are synchronized. This workflow creates tags only and does not build or publish installers.
 - **Prevent accidental right-click paste in Windows terminals.** The native context menu remains available, while xterm.js's right-click handler is bypassed; `Ctrl+V` remains available for pasting.
 
 ### 2026-12-03
