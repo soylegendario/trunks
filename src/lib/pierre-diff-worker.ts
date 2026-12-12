@@ -1,63 +1,47 @@
+import { PIERRE_THEME } from "./pierre-theme";
 import PierreWorker from "@pierre/diffs/worker/worker.js?worker";
-import { registerCustomCSSVariableTheme } from "@pierre/diffs";
-import {
-  getOrCreateWorkerPoolSingleton,
-  terminateWorkerPoolSingleton,
-  type WorkerPoolManager,
-} from "@pierre/diffs/worker";
+import type { SupportedLanguages } from "@pierre/diffs";
+import { getOrCreateWorkerPoolSingleton, type WorkerPoolManager } from "@pierre/diffs/worker";
+
+// Languages loaded up front so the first file or diff of a common type is highlighted
+// without waiting for its grammar. Others still load on demand.
+const WARM_UP_LANGUAGES: SupportedLanguages[] = [
+  "typescript",
+  "javascript",
+  "tsx",
+  "svelte",
+  "rust",
+  "json",
+  "markdown",
+  "css",
+  "html",
+  "toml",
+  "yaml",
+  "bash",
+  "csharp",
+  "sql",
+];
 
 let workerPool: WorkerPoolManager | undefined;
-let references = 0;
-let themeRegistered = false;
 
-const themeName = "trunks-diff";
-
-function registerTrunksTheme() {
-  if (themeRegistered) return;
-  registerCustomCSSVariableTheme(themeName, {
-    background: "#11111b",
-    foreground: "#c9d1d9",
-    "token-comment": "#8b949e",
-    "token-string-expression": "#a5d6ff",
-    "token-constant": "#79c0ff",
-    "token-string": "#a5d6ff",
-    "token-keyword": "#ff7b72",
-    "token-parameter": "#ffa657",
-    "token-function": "#d2a8ff",
-    "token-punctuation": "#c9d1d9",
-    "token-link": "#a5d6ff",
-    "token-inserted": "#7ee787",
-    "token-deleted": "#ffa198",
-  });
-  themeRegistered = true;
-}
-
-export function acquirePierreDiffWorkerPool(): { pool: WorkerPoolManager; release: () => void } {
-  registerTrunksTheme();
+// The pool lives for the whole session: terminating it when the last surface unmounts
+// forced a new worker, theme and grammar load every time a file or diff was opened.
+export function getPierreDiffWorkerPool(): WorkerPoolManager {
   workerPool ??= getOrCreateWorkerPoolSingleton({
     poolOptions: {
       workerFactory: () => new PierreWorker(),
       poolSize: 1,
     },
     highlighterOptions: {
-      theme: themeName,
+      theme: PIERRE_THEME,
+      langs: WARM_UP_LANGUAGES,
     },
   });
+  return workerPool;
+}
 
-  const pool = workerPool;
-  references += 1;
-  let released = false;
-
-  return {
-    pool,
-    release() {
-      if (released) return;
-      released = true;
-      references -= 1;
-      if (references === 0) {
-        terminateWorkerPoolSingleton();
-        workerPool = undefined;
-      }
-    },
-  };
+export function warmUpPierreDiffWorkerPool(): void {
+  getPierreDiffWorkerPool()
+    .initialize(WARM_UP_LANGUAGES)
+    .catch((error: unknown) => console.error("Failed to warm up the Pierre worker pool:", error));
 }

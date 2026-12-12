@@ -80,6 +80,8 @@ An abrupt termination must not lose previously committed workspace state. Very r
 - Show added, modified, and deleted files, distinguishing staged and unstaged changes where Git reports them.
 - Show a file diff and refresh state after external filesystem or Git changes.
 - The first inspection slice is read-only: no staging, commits, or conflict resolution from the UI.
+- Worktree file diffs (not commit diffs) allow temporary review comments: the reviewer attaches a note to a line (old or new side) through a gutter action, a popover anchored below that line, and edits an existing note through the same action. Comments live only in memory per worktree, never alter files, diffs, or Git, and are not re-anchored when the diff changes.
+- A collapsible side panel in the diff view lists the worktree's comments (count, per-comment removal, delete-all) and copies them to the clipboard as a YAML list with `file`, `line`, `side`, and `comment` for consumption by another agent.
 
 ### FR-09 — Visual terminal history (P1 / desirable)
 
