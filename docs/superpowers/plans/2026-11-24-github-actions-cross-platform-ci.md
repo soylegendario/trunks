@@ -28,7 +28,7 @@
 - A tag mismatch fails in `validate` before any release exists.
 - Re-running a failed matrix job does not duplicate or delete other platforms' assets, and the release never becomes public while a build is missing.
 - The release workflow really starts from the tag pushed by the versioning workflow (the `RELEASE_TOKEN` PAT is what makes that work).
-- `[skip ci]` release commits are not verified by `ci.yml`; confirm the tag build covers them.
+- The release commit must NOT carry `[skip ci]`: GitHub also skips tag-triggered workflows for a tagged commit with that marker, so `release.yml` would never start. The versioning workflow guards against loops by ignoring pushes whose commit starts with `chore(release):`.
 - Windows paths in the artifact upload step and the Linux package list for 22.04.
 
 ---

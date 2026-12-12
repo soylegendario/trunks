@@ -31,7 +31,7 @@ Build Trunks on native Linux, macOS, and Windows runners so pull requests catch 
 - Release profile uses `lto = true` and `codegen-units = 1`, so builds are slow: cache Rust builds and use `--locked` everywhere so a `Cargo.lock` that is out of sync fails CI.
 - Pull request workflows must work without secrets, including pull requests from forks, and with read-only permissions.
 - The versioning workflow pushes tags with the `RELEASE_TOKEN` PAT. This is required: tags pushed with the default `GITHUB_TOKEN` do not trigger other workflows, so the release workflow would never start.
-- The release commit made by the versioning workflow carries `[skip ci]`; it is not verified by `ci.yml`. The tag build is the verification for that commit.
+- The release commit made by the versioning workflow must not carry `[skip ci]`: the tag points at that commit and GitHub would skip the tag-triggered release workflow too (found on the first real run). Loops are avoided because the versioning workflow ignores pushes whose commit starts with `chore(release):` and finds nothing releasable after the tag. `ci.yml` runs verify on that commit.
 
 ## Approaches considered
 
