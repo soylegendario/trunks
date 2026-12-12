@@ -1,6 +1,6 @@
 {
   "name": "trunks",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A lightweight, local-first desktop workspace for Git projects and terminals",
   "type": "module",
   "scripts": {
