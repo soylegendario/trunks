@@ -215,6 +215,7 @@
                 }
               : undefined,
             onLineEnter: ({ lineNumber, annotationSide }) => {
+              restoreScrollAfterGutterMove();
               hoveredRow = { lineNumber, side: annotationSide === "deletions" ? "old" : "new" };
               refreshGutterAction();
             },
@@ -369,6 +370,22 @@
     if (container.scrollLeft !== position.left) container.scrollLeft = position.left;
   });
 
+  // Pierre moves its gutter-utility container into the hovered line's number cell right before
+  // calling onLineEnter. On WebKit (Tauri on macOS) that DOM move clamps the scroller to 0
+  // (https://bugs.webkit.org/show_bug.cgi?id=308027), so remember the real offset before Pierre
+  // handles the pointer event and put it back once the button has moved.
+  let pointerScrollTop = 0;
+
+  function rememberScrollBeforeHover() {
+    if (scrollContainer) pointerScrollTop = scrollContainer.scrollTop;
+  }
+
+  function restoreScrollAfterGutterMove() {
+    if (scrollContainer && scrollContainer.scrollTop !== pointerScrollTop) {
+      scrollContainer.scrollTop = pointerScrollTop;
+    }
+  }
+
   function handleScroll() {
     if (scrollContainer) {
       onScrollPositionChange?.({ top: scrollContainer.scrollTop, left: scrollContainer.scrollLeft });
@@ -376,7 +393,7 @@
   }
 </script>
 
-<div class="diff" style:background={PIERRE_THEME_BACKGROUND} bind:this={scrollContainer} onscroll={handleScroll}>
+<div class="diff" style:background={PIERRE_THEME_BACKGROUND} bind:this={scrollContainer} onscroll={handleScroll} onpointermovecapture={rememberScrollBeforeHover}>
   <div class="surface" bind:this={host}></div>
   {#if editError}
     <div class="edit-error" role="alert">{editError}</div>
