@@ -37,6 +37,10 @@ This is a preliminary manifest and lockfile review of `package.json`, `package-l
 - Added `@tauri-apps/plugin-clipboard-manager` 2.5.0 and `tauri-plugin-clipboard-manager` 2.5.0, both declaring MIT or Apache-2.0 licensing. The app enables only text read/write permissions for the main window; image and HTML clipboard permissions remain disabled.
 - The clipboard API is used only for Windows terminal Ctrl+C/Ctrl+V handling. Native Windows GUI behavior remains to be manually verified.
 
+## Addition (Markdown sanitiser tests)
+
+- Added the direct JavaScript development dependency `jsdom` 29.1.1, which declares the MIT license, compatible with this GPL-3.0-only project. It is used only by unit tests and is not bundled in the app. 31.x was not used because it requires Node 24.15 or later. Metadata-only screening.
+
 ## Requires verification
 
 - MPL-2.0 crates appear in the Rust lockfile, including `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, and `selectors`. MPL 2.0 section 3.3 provides a route for distributing a larger work under GPL v3, subject to its conditions; confirm the relevant versions do not exclude secondary licenses and preserve the MPL notices and availability of MPL-covered files as required.
