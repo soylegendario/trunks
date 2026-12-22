@@ -41,11 +41,11 @@
 **Files:**
 - Modify: this plan, section "Spike results" at the end.
 
-- [ ] **Step 1:** In `npm run tauri dev`, open a Markdown file containing `<form action="https://example.com"><button>go</button></form>` and `<img src="x.png" usemap="#m"><map name="m"><area shape="rect" coords="0,0,100,100" href="https://example.com"></map>`. Click both. Record whether the main webview navigates.
-- [ ] **Step 2:** In a Trunks terminal run `printf '\e]8;;javascript:alert(1)\e\\click\e]8;;\e\\\n'` and `printf '\e]8;;https://example.com\e\\web\e]8;;\e\\\n'`; click both. Record what happens (confirm dialog, new window, nothing).
-- [ ] **Step 3:** In devtools run `window.open("https://example.com")`. Record the result.
-- [ ] **Step 4:** Temporarily set `app.security.csp` to `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; worker-src 'self' blob:` and run `PATH=/usr/bin:$PATH npm run tauri build -- --bundles app`. Open the built app; check a diff, a `.ts` file tab, a Markdown preview, a terminal. Record every CSP violation from the console and the minimal directive that fixes it (expect possible `'wasm-unsafe-eval'` for Shiki). Confirm Tauri auto-hashes the inline scripts of `index.html` (the theme preload script from `src/app.html` and the SvelteKit bootstrap) — no manual hash should be needed.
-- [ ] **Step 5:** Revert the temporary change (`git diff --exit-code src-tauri/tauri.conf.json`), write the results into "Spike results", commit: `docs: record security hardening spike results`.
+- [x] **Step 1:** In `npm run tauri dev`, open a Markdown file containing `<form action="https://example.com"><button>go</button></form>` and `<img src="x.png" usemap="#m"><map name="m"><area shape="rect" coords="0,0,100,100" href="https://example.com"></map>`. Click both. Record whether the main webview navigates.
+- [x] **Step 2:** In a Trunks terminal run `printf '\e]8;;javascript:alert(1)\e\\click\e]8;;\e\\\n'` and `printf '\e]8;;https://example.com\e\\web\e]8;;\e\\\n'`; click both. Record what happens (confirm dialog, new window, nothing).
+- [x] **Step 3:** In devtools run `window.open("https://example.com")`. Record the result.
+- [x] **Step 4:** Temporarily set `app.security.csp` to `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; worker-src 'self' blob:` and run `PATH=/usr/bin:$PATH npm run tauri build -- --bundles app`. Open the built app; check a diff, a `.ts` file tab, a Markdown preview, a terminal. Record every CSP violation from the console and the minimal directive that fixes it (expect possible `'wasm-unsafe-eval'` for Shiki). Confirm Tauri auto-hashes the inline scripts of `index.html` (the theme preload script from `src/app.html` and the SvelteKit bootstrap) — no manual hash should be needed.
+- [x] **Step 5:** Revert the temporary change (`git diff --exit-code src-tauri/tauri.conf.json`), write the results into "Spike results", commit: `docs: record security hardening spike results`.
 
 **Gate:** if Step 4 shows Pierre/Shiki cannot run without `'unsafe-eval'`, stop and report to the user before Task 2.
 
@@ -191,4 +191,14 @@
 
 ## Spike results
 
-_To be filled by Task 0._
+Recorded 2026-12-22 on macOS (manual, by the user). Fixtures: `spike-fixtures/` (temporary, untracked).
+
+- **Step 1 (form / image map, dev):** the main webview **navigated** to the external page. Confirms the need for Tasks 1 and 3.
+- **Step 2 (OSC 8 links):** nothing happened for either `javascript:` or `https:`.
+- **Step 3 (`window.open`):** nothing happened.
+- **Step 4 (CSP):** run with a `--debug --bundles app` build, because the release build has no devtools.
+  - With the plan's directives only styles were blocked: Tauri adds nonces/hashes to `style-src`, which makes browsers ignore `'unsafe-inline'`.
+  - With `"dangerousDisableAssetCspModification": ["style-src"]` there were no violations; diff and `.ts` highlighting, Markdown preview, terminal, Settings and theme switch worked.
+  - No `'unsafe-eval'` or `'wasm-unsafe-eval'` needed. Inline scripts needed no manual hash (`script-src` is still hashed by Tauri). **Gate passed.**
+- **Final directives for Task 2:** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; worker-src 'self' blob:` plus `dangerousDisableAssetCspModification: ["style-src"]`.
+- **Unrelated observation:** the console showed `Failed to resize PTY tab-…: PTY session … not found`.
