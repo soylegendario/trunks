@@ -331,8 +331,32 @@ pub fn pty_list(state: State<'_, PtyManager>) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
     use super::*;
     use std::fs;
+
+    /// Reads until `marker` shows up, EOF or a time limit. A shell prompt can arrive
+    /// in any number of chunks, so counting reads is not enough.
+    fn read_until(mut reader: Box<dyn Read + Send>, marker: &str) -> String {
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let mut buf = [0u8; 1024];
+            while let Ok(n @ 1..) = reader.read(&mut buf) {
+                if sender.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut output = Vec::new();
+        while !String::from_utf8_lossy(&output).contains(marker) {
+            match receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(chunk) => output.extend(chunk),
+                Err(_) => break,
+            }
+        }
+        String::from_utf8_lossy(&output).into_owned()
+    }
 
     #[test]
     fn utf8_char_split_across_reads_is_not_corrupted() {
@@ -449,7 +473,7 @@ mod tests {
         assert!(child.process_id().is_some());
 
         let mut writer = pair.master.take_writer().expect("take_writer must succeed");
-        let mut reader = pair.master.try_clone_reader().expect("clone_reader must succeed");
+        let reader = pair.master.try_clone_reader().expect("clone_reader must succeed");
 
         // Write command and newline
         writer.write_all(b"echo 'PTY_TEST_OK'\n").expect("write must succeed");
@@ -465,18 +489,7 @@ mod tests {
         pair.master.resize(new_size).expect("resize must succeed");
 
         // Read output until expected marker or timeout
-        let mut output = String::new();
-        let mut buf = [0u8; 1024];
-        for _ in 0..10 {
-            if let Ok(n) = reader.read(&mut buf) {
-                if n > 0 {
-                    output.push_str(&String::from_utf8_lossy(&buf[..n]));
-                    if output.contains("PTY_TEST_OK") {
-                        break;
-                    }
-                }
-            }
-        }
+        let output = read_until(reader, "PTY_TEST_OK");
 
         assert!(
             output.contains("PTY_TEST_OK"),
@@ -507,23 +520,12 @@ mod tests {
 
         let mut child = pair.slave.spawn_command(cmd).expect("spawn with unicode cwd must succeed");
         let mut writer = pair.master.take_writer().expect("take_writer must succeed");
-        let mut reader = pair.master.try_clone_reader().expect("clone_reader must succeed");
+        let reader = pair.master.try_clone_reader().expect("clone_reader must succeed");
 
         writer.write_all(b"pwd\n").expect("write must succeed");
         writer.flush().expect("flush must succeed");
 
-        let mut output = String::new();
-        let mut buf = [0u8; 1024];
-        for _ in 0..10 {
-            if let Ok(n) = reader.read(&mut buf) {
-                if n > 0 {
-                    output.push_str(&String::from_utf8_lossy(&buf[..n]));
-                    if output.contains("trunks_spike_test_espacio y acento ñ") {
-                        break;
-                    }
-                }
-            }
-        }
+        let output = read_until(reader, "trunks_spike_test_espacio y acento ñ");
 
         let _ = child.kill();
         let _ = fs::remove_dir_all(&temp_dir);
