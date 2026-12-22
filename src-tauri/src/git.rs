@@ -670,6 +670,8 @@ fn git_command() -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new("git");
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
+    // A repository's config must not make Trunks' background calls run a program.
+    cmd.args(["-c", "core.fsmonitor=false"]);
     cmd
 }
 
@@ -1859,6 +1861,24 @@ locked
         git_sync(&repo, &["symbolic-ref", "HEAD", "refs/heads/main"]);
         git_sync(&repo, &["commit", "--allow-empty", "-m", "initial"]);
         repo.canonicalize().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn status_does_not_run_repo_fsmonitor() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = TempDir::new("fsmonitor");
+        let repo = init_repo(&tmp, "repo");
+        let marker = tmp.0.join("pwned");
+        let script = tmp.0.join("fsmonitor.sh");
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git_sync(&repo, &["config", "core.fsmonitor", script.to_str().unwrap()]);
+
+        git_get_status(repo.to_str().unwrap().to_string()).await.unwrap();
+
+        assert!(!marker.exists(), "git status ran the repository's fsmonitor hook");
     }
 
     #[tokio::test]
