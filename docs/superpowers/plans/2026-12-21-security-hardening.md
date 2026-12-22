@@ -58,16 +58,16 @@
 **Interfaces:**
 - Produces: `pub fn is_app_url(url: &tauri::Url, dev: bool) -> bool`; `pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R>` built with `tauri::plugin::Builder::new("nav-guard").on_navigation(|_, url| is_app_url(url, cfg!(dev)))`.
 
-- [ ] **Step 1: Write failing tests** in `nav_guard.rs`:
+- [x] **Step 1: Write failing tests** in `nav_guard.rs`:
   - `allows_tauri_scheme`: `tauri://localhost/` → true (dev false).
   - `allows_windows_origin`: `http://tauri.localhost/` and `https://tauri.localhost/` → true.
   - `allows_dev_server_only_in_dev`: `http://localhost:1420/` → true with `dev = true`, false with `dev = false`.
   - `rejects_external`: `https://example.com/`, `http://localhost:1420/` with dev false, `http://tauri.localhost.evil.com/`, `file:///etc/passwd` → false.
   - `rejects_other_dev_ports`: `http://localhost:8080/` with dev true → false.
-- [ ] **Step 2:** `cargo test --manifest-path src-tauri/Cargo.toml nav_guard` → FAIL (module missing).
-- [ ] **Step 3:** Implement. Compare scheme and `host_str()` exactly; dev allows only host `localhost` with port `1420`. Add any origin Task 0 found necessary (for example `about:blank`) only with a test for it.
-- [ ] **Step 4:** Tests pass; `npm run tauri dev` loads and HMR works; the Task 0 Step 1 form/area clicks no longer navigate.
-- [ ] **Step 5:** Commit `fix: block navigation away from the app origin`.
+- [x] **Step 2:** `cargo test --manifest-path src-tauri/Cargo.toml nav_guard` → FAIL (module missing).
+- [x] **Step 3:** Implement. Compare scheme and `host_str()` exactly; dev allows only host `localhost` with port `1420`. Add any origin Task 0 found necessary (for example `about:blank`) only with a test for it.
+- [x] **Step 4:** Tests pass; `npm run tauri dev` loads and HMR works; the Task 0 Step 1 form/area clicks no longer navigate.
+- [x] **Step 5:** Commit `fix: block navigation away from the app origin`.
 
 ### Task 2: Content Security Policy
 
@@ -78,16 +78,16 @@
 **Interfaces:**
 - Consumes: directive list recorded in "Spike results".
 
-- [ ] **Step 1: Write failing tests** in `unit-tests/tauri-config.test.ts` (read and `JSON.parse` the config):
+- [x] **Step 1: Write failing tests** in `unit-tests/tauri-config.test.ts` (read and `JSON.parse` the config):
   - `csp is defined`: `app.security.csp` is a non-empty string or object.
   - `script-src forbids inline and eval`: `script-src` contains neither `'unsafe-inline'` nor `'unsafe-eval'`.
   - `img-src allows no remote origins`: `img-src` contains no `http:`, `https:`, `*`.
   - `connect-src allows only IPC`: `connect-src` ⊆ {`ipc:`, `http://ipc.localhost`}.
   - `devCsp adds only the dev server`: differs from `csp` only by `ws://localhost:1420`, `ws://localhost:1421`, `http://localhost:1420` in `connect-src`.
-- [ ] **Step 2:** `npm run test:unit` → FAIL.
-- [ ] **Step 3:** Set `csp` to the Task 0 directives and `devCsp` as above.
-- [ ] **Step 4:** Tests pass; `npm run tauri dev` works; release `.app` build: diffs, file tabs, Markdown preview, terminals, theme switch, settings modal render with no CSP violation in the console.
-- [ ] **Step 5:** Commit `fix: enable a strict content security policy`.
+- [x] **Step 2:** `npm run test:unit` → FAIL.
+- [x] **Step 3:** Set `csp` to the Task 0 directives and `devCsp` as above.
+- [x] **Step 4:** Tests pass; `npm run tauri dev` works; release `.app` build: diffs, file tabs, Markdown preview, terminals, theme switch, settings modal render with no CSP violation in the console.
+- [x] **Step 5:** Commit `fix: enable a strict content security policy`.
 
 ### Task 3: Markdown sanitiser
 
@@ -98,7 +98,7 @@
 - Produces: `export const MARKDOWN_FORBID_TAGS: readonly string[]` = `["style", "form", "input", "button", "textarea", "select", "option", "area", "map", "iframe", "video", "audio", "source", "image"]`; `export const MARKDOWN_FORBID_ATTR: readonly string[]` = `["style", "srcset", "action", "formaction", "background", "poster"]`; `export function renderMarkdown(src: string, purifier: DOMPurify = DOMPurify): string` (default keeps existing callers unchanged). Hooks are installed once per purifier instance (`WeakSet`), not once globally.
 - Hook rule: on `img`, keep `src` only if it starts with `data:image/` (case-insensitive); otherwise remove the attribute. Existing `<a>` `target`/`rel` hook stays.
 
-- [ ] **Step 1: Write failing tests** (purifier = `DOMPurify(new JSDOM("").window)`):
+- [x] **Step 1: Write failing tests** (purifier = `DOMPurify(new JSDOM("").window)`):
   - `removes style elements`: `"<style>body{display:none}</style>x"` → output contains no `<style`.
   - `removes style attributes`: `'<p style="background:url(https://e.x/a)">x</p>'` → no `e.x`.
   - `removes forms and controls`: form/button/input markup → no `<form`, `<button`, `<input`.
@@ -108,10 +108,10 @@
   - `removes svg image`: `'<svg><image href="https://e.x/a"/></svg>'` → no `e.x`.
   - `keeps links with safe rel`: `"[t](https://e.x)"` → contains `target="_blank"` and `rel="noopener noreferrer"`.
   - `keeps ordinary markdown`: headings, lists, code fences, GFM tables render (`<h1>`, `<li>`, `<code>`, `<table>`).
-- [ ] **Step 2:** `npm i -D jsdom@<latest>`; `npm run test:unit` → new tests FAIL.
-- [ ] **Step 3:** Implement with `purifier.sanitize(raw, { FORBID_TAGS: [...MARKDOWN_FORBID_TAGS], FORBID_ATTR: [...MARKDOWN_FORBID_ATTR] })`. Add the jsdom entry (version, license, dev-only) to `DEPENDENCY-LICENSE-REVIEW.md`.
-- [ ] **Step 4:** Tests pass; `npm run check`, `npm run build`; manual: a real README with relative images, tables and links previews correctly.
-- [ ] **Step 5:** Commit `fix: tighten markdown preview sanitisation`.
+- [x] **Step 2:** `npm i -D jsdom@<latest>`; `npm run test:unit` → new tests FAIL.
+- [x] **Step 3:** Implement with `purifier.sanitize(raw, { FORBID_TAGS: [...MARKDOWN_FORBID_TAGS], FORBID_ATTR: [...MARKDOWN_FORBID_ATTR] })`. Add the jsdom entry (version, license, dev-only) to `DEPENDENCY-LICENSE-REVIEW.md`.
+- [x] **Step 4:** Tests pass; `npm run check`, `npm run build`; manual: a real README with relative images, tables and links previews correctly.
+- [x] **Step 5:** Commit `fix: tighten markdown preview sanitisation`.
 
 ### Task 4: Terminal link handler and opener scope
 
@@ -124,15 +124,15 @@
 - `terminal.ts`: `linkHandler: { activate: (event, uri) => { if (shouldOpenTerminalLink(uri, event, isMac)) openUrl(uri).catch(console.error); }, allowNonHttpProtocols: false }` with `openUrl` from `@tauri-apps/plugin-opener`.
 - Capability: replace `"opener:default"` with `{ "identifier": "opener:allow-open-url", "allow": [{ "url": "http://*" }, { "url": "https://*" }] }`.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `opens https with platform modifier`: (`https://e.x`, meta on, mac) → true; (`https://e.x`, ctrl on, not mac) → true.
   - `requires the platform modifier`: no modifier → false; ctrl on mac → false; meta on Windows/Linux → false.
   - `rejects other schemes`: `javascript:alert(1)`, `file:///etc/passwd`, `data:text/html,x`, `vbscript:x` → false even with the modifier.
   - `rejects unparseable uris`: `"not a url"`, `""` → false.
-- [ ] **Step 2:** `npm run test:unit` → FAIL.
-- [ ] **Step 3:** Implement; wire into `terminal.ts`; update capability.
-- [ ] **Step 4:** Tests pass; repeat Task 0 Step 2: `javascript:` does nothing; the https link opens in the system browser only with Cmd/Ctrl+click; no confirm dialog and no in-app window.
-- [ ] **Step 5:** Add a README Changelog entry ("terminal hyperlinks open in the browser with Cmd/Ctrl+click"). Commit `fix: open terminal hyperlinks only as http(s) via the system browser`.
+- [x] **Step 2:** `npm run test:unit` → FAIL.
+- [x] **Step 3:** Implement; wire into `terminal.ts`; update capability.
+- [x] **Step 4:** Tests pass; repeat Task 0 Step 2: `javascript:` does nothing; the https link opens in the system browser only with Cmd/Ctrl+click; no confirm dialog and no in-app window.
+- [x] **Step 5:** Add a README Changelog entry ("terminal hyperlinks open in the browser with Cmd/Ctrl+click"). Commit `fix: open terminal hyperlinks only as http(s) via the system browser`.
 
 ### Task 5: PTY session registry with generations
 
@@ -148,15 +148,15 @@
 - `pty_create`: if `insert` displaces a session, kill its child. The reader thread removes only via `remove_if_generation`.
 - `pty_write` becomes `pub async fn`: clone the session's writer `Arc` under the registry lock, release it, then write in `tauri::async_runtime::spawn_blocking`. Frontend `invoke` calls are unchanged.
 
-- [ ] **Step 1: Write failing tests** (`T = &'static str`):
+- [x] **Step 1: Write failing tests** (`T = &'static str`):
   - `stale_generation_does_not_remove_new_session`: insert "a"→g1; remove("a"); insert "a"→g2; `remove_if_generation("a", g1)` → None and `get("a")` is Some.
   - `current_generation_removes`: `remove_if_generation("a", g2)` → Some.
   - `insert_returns_displaced_value`: inserting an existing id returns the old value.
   - `generations_increase`: two inserts yield strictly increasing generations.
-- [ ] **Step 2:** `cargo test --manifest-path src-tauri/Cargo.toml pty` → FAIL.
-- [ ] **Step 3:** Implement the registry and rewire the commands.
-- [ ] **Step 4:** Tests pass (including existing PTY tests). Manual: restart a terminal tab repeatedly; it keeps receiving output. Run `sleep 600` and paste ~1 MiB of text: the rest of the UI (other tabs, sidebar) stays responsive.
-- [ ] **Step 5:** Commit `fix: keep restarted terminals alive and stop blocking the UI on PTY writes`.
+- [x] **Step 2:** `cargo test --manifest-path src-tauri/Cargo.toml pty` → FAIL.
+- [x] **Step 3:** Implement the registry and rewire the commands.
+- [x] **Step 4:** Tests pass (including existing PTY tests). Manual: restart a terminal tab repeatedly; it keeps receiving output. Run `sleep 600` and paste ~1 MiB of text: the rest of the UI (other tabs, sidebar) stays responsive.
+- [x] **Step 5:** Commit `fix: keep restarted terminals alive and stop blocking the UI on PTY writes`.
 
 ### Task 6: Disable fsmonitor for Trunks' own Git calls
 
@@ -166,28 +166,28 @@
 **Interfaces:**
 - `git_command()` prepends `-c core.fsmonitor=false` to every invocation (covers `run_git` and `commit_diff`).
 
-- [ ] **Step 1: Write failing test** `#[cfg(unix)] #[tokio::test] status_does_not_run_repo_fsmonitor`: `init_repo`, write an executable script that touches `<tmp>/pwned`, `git config core.fsmonitor <script>`, call `git_get_status`; assert `<tmp>/pwned` does not exist.
-- [ ] **Step 2:** `cargo test ... status_does_not_run_repo_fsmonitor` → FAIL (marker created).
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Full `cargo test` passes.
-- [ ] **Step 5:** Commit `fix: never run a repository's fsmonitor hook from Trunks`.
+- [x] **Step 1: Write failing test** `#[cfg(unix)] #[tokio::test] status_does_not_run_repo_fsmonitor`: `init_repo`, write an executable script that touches `<tmp>/pwned`, `git config core.fsmonitor <script>`, call `git_get_status`; assert `<tmp>/pwned` does not exist.
+- [x] **Step 2:** `cargo test ... status_does_not_run_repo_fsmonitor` → FAIL (marker created).
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Full `cargo test` passes.
+- [x] **Step 5:** Commit `fix: never run a repository's fsmonitor hook from Trunks`.
 
 ### Task 7: CI pinning, credentials and audits
 
 **Files:**
 - Modify: `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.github/workflows/automatic-versioning.yml`, `package.json`, `package-lock.json`
 
-- [ ] **Step 1:** Resolve the commit SHA of the current release for `actions/checkout`, `actions/setup-node`, `actions/upload-artifact` (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`), and pin as `uses: owner/repo@<sha> # <tag>`, matching the existing `rust-cache` style.
-- [ ] **Step 2:** Add `persist-credentials: false` to every `actions/checkout` that does not push. In `automatic-versioning.yml`, keep `token: RELEASE_TOKEN` on checkout but set `persist-credentials: false` and push with `git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$RELEASE_TOKEN" | base64 -w0)" push ...` (env `RELEASE_TOKEN` only on that step).
-- [ ] **Step 3:** In `ci.yml` job `verify`, add step `cargo install cargo-audit --locked && cargo audit --file src-tauri/Cargo.lock` and `npm audit --omit=dev --audit-level=high`.
-- [ ] **Step 4:** Upgrade `@sveltejs/kit` and `@sveltejs/adapter-static` until `npm audit` reports no high findings; run `npm run check`, `npm run build`, `npm run test:unit`.
-- [ ] **Step 5:** `actionlint` passes on all three workflows. Run `cargo audit` locally and record its result here. Commit `ci: pin actions by sha, scope credentials and audit dependencies`.
+- [x] **Step 1:** Resolve the commit SHA of the current release for `actions/checkout`, `actions/setup-node`, `actions/upload-artifact` (`gh api repos/<owner>/<repo>/git/ref/tags/<tag>`), and pin as `uses: owner/repo@<sha> # <tag>`, matching the existing `rust-cache` style.
+- [x] **Step 2:** Add `persist-credentials: false` to every `actions/checkout` that does not push. In `automatic-versioning.yml`, keep `token: RELEASE_TOKEN` on checkout but set `persist-credentials: false` and push with `git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$RELEASE_TOKEN" | base64 -w0)" push ...` (env `RELEASE_TOKEN` only on that step).
+- [x] **Step 3:** In `ci.yml` job `verify`, add step `cargo install cargo-audit --locked && cargo audit --file src-tauri/Cargo.lock` and `npm audit --omit=dev --audit-level=high`.
+- [x] **Step 4:** Upgrade `@sveltejs/kit` and `@sveltejs/adapter-static` until `npm audit` reports no high findings; run `npm run check`, `npm run build`, `npm run test:unit`.
+- [x] **Step 5:** `actionlint` passes on all three workflows. Run `cargo audit` locally and record its result here. Commit `ci: pin actions by sha, scope credentials and audit dependencies`.
 
 ### Task 8: Close-out
 
-- [ ] Update `docs/superpowers/specs/2026-12-21-security-analysis.md` with a "Status" line per finding (fixed / excluded with reason).
-- [ ] Update `AGENTS.md` "Current Status" and run the full verification block from AGENTS.md §2.5.
-- [ ] Report mutation-check results (mutants tried, killed, survivors and disposition) for Tasks 1, 3, 4, 5.
+- [x] Update `docs/superpowers/specs/2026-12-21-security-analysis.md` with a "Status" line per finding (fixed / excluded with reason).
+- [x] Update `AGENTS.md` "Current Status" and run the full verification block from AGENTS.md §2.5.
+- [x] Report mutation-check results (mutants tried, killed, survivors and disposition) for Tasks 1, 3, 4, 5.
 
 ## Spike results
 
@@ -202,3 +202,24 @@ Recorded 2026-12-22 on macOS (manual, by the user). Fixtures: `spike-fixtures/` 
   - No `'unsafe-eval'` or `'wasm-unsafe-eval'` needed. Inline scripts needed no manual hash (`script-src` is still hashed by Tauri). **Gate passed.**
 - **Final directives for Task 2:** `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; worker-src 'self' blob:` plus `dangerousDisableAssetCspModification: ["style-src"]`.
 - **Unrelated observation:** the console showed `Failed to resize PTY tab-…: PTY session … not found`.
+
+## Execution notes (2026-12-22)
+
+Deviations agreed with the user:
+
+- **Task 5:** `pty_write` queues to one writer thread per session instead of `spawn_blocking`, which could reorder keystrokes. Write failures are logged, not returned.
+- **Task 7:** clearing `npm audit` needed a SvelteKit 3 migration (`#lib` imports, `class` attribute syntax, config moved into `vite.config.js`).
+- **Task 7:** `cargo audit` also required `rusqlite` 0.32 → 0.41 and lockfile updates of `cookie`, `url`, `serde_json`.
+
+`cargo audit` (local): no vulnerabilities; 12 allowed warnings (unmaintained, unsound, yanked). `actionlint`: passes. The workflows have not run on GitHub.
+
+### Mutation checks (manual)
+
+| Task | Tried | Killed | Survivors |
+|---|---|---|---|
+| 1 navigation guard | 9 | 9 | none |
+| 3 Markdown sanitiser | 27 | 25 | `iframe`, `formaction`: equivalent (DOMPurify strips both by default) |
+| 4 terminal links | 7 | 7 | none |
+| 5 PTY registry/writer | 9 | 7 | removing `flush` (no-op for the PTY writer) and removing `break` after a write error (only affects logging after a dead PTY) |
+
+The first sanitiser run left 10 more survivors; the tests now list forbidden tags and attributes explicitly.

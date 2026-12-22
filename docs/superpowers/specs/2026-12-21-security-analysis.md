@@ -3,7 +3,7 @@
 - **Date:** 2026-12-21
 - **Scope:** `main` at `454d4d3` (v0.1.2): Tauri config and capabilities, Rust backend (`git.rs`, `pty.rs`, `db.rs`, `snapshots.rs`), frontend rendering sinks, GitHub Actions workflows, dependency audit.
 - **Method:** static review only. No runtime exploitation was performed; items marked *unverified* need a check in a running app.
-- **Status:** findings only; no code has been changed.
+- **Status:** hardening implemented on 2026-12-22 (see the per-finding status below and `docs/superpowers/plans/2026-12-21-security-hardening.md`). The findings text describes v0.1.2.
 
 ## Threat model
 
@@ -34,6 +34,8 @@ The key fact: **the webview can invoke `pty_create` and `pty_write`**. Any scrip
 - Define a strict CSP, for example: `default-src 'self'; script-src 'self' 'sha256-<hash of the inline theme script in src/app.html>'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; worker-src 'self' blob:`. Pierre workers and Shiki WASM may need `'wasm-unsafe-eval'`; validate in `tauri dev` and in a release build.
 - In the backend, check that `worktree_path` belongs to a registered project (or one of its listed worktrees) before reading or writing files.
 
+**Status:** fixed (strict CSP, navigation guard). Path restriction to registered projects excluded: a compromised webview already has `pty_create`/`pty_write`.
+
 ### 2. Medium — Markdown preview allows too much
 
 Files: `src/lib/markdown-logic.ts`, `src/lib/components/FileViewer.svelte` (`{@html html}`). Preview is the **default** mode for `.md`/`.markdown`/`.mdx`.
@@ -48,16 +50,22 @@ DOMPurify 3.5.0 with its default config blocks scripts but allows:
 - Block remote images (CSP `img-src 'self' data:` or a sanitizer hook that drops non-local `src`).
 - Add a Tauri `on_navigation` handler that rejects any navigation away from the local app origin.
 
+**Status:** fixed (stricter sanitiser, only `data:image/` sources, `img-src` CSP, navigation guard).
+
 ### 3. Medium-Low — OSC 8 terminal links
 
 `src/lib/terminal.ts` does not set `linkHandler`, so xterm 5.5's default applies. Verified in the bundle: it shows `confirm()`, then `window.open()` and sets `location.href = url` **without validating the URL scheme**. Any terminal output can emit these links (`cat` of a file, an AI agent, `git log` of a crafted commit). How Tauri handles that `window.open()` was not verified.
 
 **Recommendation:** set an explicit `linkHandler` that accepts only `http:`/`https:` and opens them with `openUrl` from `@tauri-apps/plugin-opener`.
 
+**Status:** fixed (`http`/`https` only, platform modifier, system browser).
+
 ### 4. Low — Excess permissions
 
 - `src-tauri/capabilities/default.json` grants `opener:default`, but the frontend does not use the opener plugin anywhere. Remove it, or scope it to `http`/`https` if finding 3 is fixed with `openUrl`.
 - `db_set_snapshots_enabled` is callable from the webview. The backend opt-in check protects against UI bugs, not against a compromised webview. Accept and document this.
+
+**Status:** opener permission scoped to `http`/`https`. Writable snapshot opt-in flag accepted (same reasoning as finding 1).
 
 ### 5. Low — CI and supply chain
 
@@ -67,15 +75,21 @@ DOMPurify 3.5.0 with its default config blocks scripts but allows:
 - `npm audit --omit=dev`: 0 vulnerabilities. Dev-only: 1 high (`@sveltejs/kit` <= 3.1.0) and 2 low (`@sveltejs/adapter-static`, `cookie`). They are server-side issues and do not apply to a static SPA build, but should be upgraded.
 - **Rust dependencies were not audited** (`cargo-audit` is not installed). Run `cargo audit` and consider adding it to CI.
 
+**Status:** actions pinned by SHA, credentials not persisted, `npm audit` and `cargo audit` in CI, SvelteKit 3 upgrade, and patched `cookie`, `url`, `serde_json`, `libsqlite3-sys` (`rusqlite` 0.41). Splitting release build from asset upload is deferred until `release.yml` has run on GitHub. `cargo audit` still reports unmaintained/unsound/yanked warnings (non-blocking).
+
 ### 6. Low — Accepted risks to document
 
 - **Git on untrusted repos:** the inspector polls `git status` and related commands. A malicious `.git/config` (`core.fsmonitor`, etc.) in a repo obtained with its `.git` directory (for example from a zip) executes code. This is the same exposure as any Git GUI or shell prompt, but polling commands can cheaply add `-c core.fsmonitor=false`. `git worktree add` runs local hooks by design.
 - **Snapshots:** terminal scrollback is stored in plaintext and may contain secrets. Mitigated by opt-in with a privacy notice and `0600`/`0700` permissions on Unix. Windows ACL hardening is untested.
 
+**Status:** `core.fsmonitor` disabled for Trunks' Git calls. Repository hooks on `git worktree add`, other Git config, and plaintext snapshots (Windows ACLs untested) remain accepted risks.
+
 ### 7. Low — PTY robustness (`src-tauri/src/pty.rs`)
 
 - `pty_write` and `pty_create` are synchronous commands, which Tauri 2 runs on the main thread, and `write_all` runs while holding the mutex shared by all sessions. A large paste into a process that is not reading its input freezes the whole UI.
 - `pty_create` with an existing id replaces the session without killing the previous child, which is left orphaned. When the old reader thread later hits EOF it removes the **new** session from the map. This contradicts the "no phantom processes" principle in `AGENTS.md`. Reject duplicate ids or kill the previous session first, and make the reader cleanup compare session identity.
+
+**Status:** fixed (session generations, displaced child killed, one writer thread with a queue per session). `pty_create` remains synchronous.
 
 ## Strengths observed
 
