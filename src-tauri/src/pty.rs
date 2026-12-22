@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use tauri::{AppHandle, Emitter, State};
 
@@ -27,20 +27,83 @@ pub struct SystemInfo {
 }
 
 struct PtySession {
-    writer: Box<dyn Write + Send>,
+    writer: mpsc::Sender<Vec<u8>>,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn portable_pty::Child + Send + Sync>,
 }
 
+/// Sessions by tab id. A restarted tab reuses its id, so each insertion gets a
+/// generation that lets the previous reader thread leave its successor alone.
+struct SessionRegistry<T> {
+    sessions: HashMap<String, (u64, T)>,
+    next_generation: u64,
+}
+
+impl<T> Default for SessionRegistry<T> {
+    fn default() -> Self {
+        Self {
+            sessions: HashMap::new(),
+            next_generation: 0,
+        }
+    }
+}
+
+impl<T> SessionRegistry<T> {
+    /// Returns the new generation and the displaced session, which the caller must kill.
+    fn insert(&mut self, id: String, value: T) -> (u64, Option<T>) {
+        self.next_generation += 1;
+        let generation = self.next_generation;
+        let displaced = self.sessions.insert(id, (generation, value));
+        (generation, displaced.map(|(_, value)| value))
+    }
+
+    fn is_superseded(&self, id: &str, generation: u64) -> bool {
+        self.sessions.get(id).is_some_and(|(current, _)| *current != generation)
+    }
+
+    fn remove_if_generation(&mut self, id: &str, generation: u64) -> Option<T> {
+        if self.sessions.get(id)?.0 != generation {
+            return None;
+        }
+        self.remove(id)
+    }
+
+    fn remove(&mut self, id: &str) -> Option<T> {
+        self.sessions.remove(id).map(|(_, value)| value)
+    }
+
+    fn get(&self, id: &str) -> Option<&T> {
+        self.sessions.get(id).map(|(_, value)| value)
+    }
+
+    fn ids(&self) -> Vec<String> {
+        self.sessions.keys().cloned().collect()
+    }
+}
+
+/// Writes queued input on a dedicated thread: a program that stops reading blocks
+/// only that thread, and input stays in order. The thread ends when the sender drops.
+fn spawn_writer(mut writer: Box<dyn Write + Send>) -> mpsc::Sender<Vec<u8>> {
+    let (sender, receiver) = mpsc::channel::<Vec<u8>>();
+    thread::spawn(move || {
+        for data in receiver {
+            if let Err(e) = writer.write_all(&data).and_then(|_| writer.flush()) {
+                eprintln!("Failed to write to PTY: {}", e);
+                break;
+            }
+        }
+    });
+    sender
+}
+
+#[derive(Default)]
 pub struct PtyManager {
-    sessions: Arc<Mutex<HashMap<String, PtySession>>>,
+    sessions: Arc<Mutex<SessionRegistry<PtySession>>>,
 }
 
 impl PtyManager {
     pub fn new() -> Self {
-        Self {
-            sessions: Arc::new(Mutex::new(HashMap::new())),
-        }
+        Self::default()
     }
 }
 
@@ -126,14 +189,14 @@ pub fn pty_create(
     let master = pair.master;
 
     let session = PtySession {
-        writer,
+        writer: spawn_writer(writer),
         master,
         child,
     };
 
-    {
-        let mut sessions = state.sessions.lock().unwrap();
-        sessions.insert(id.clone(), session);
+    let (generation, displaced) = state.sessions.lock().unwrap().insert(id.clone(), session);
+    if let Some(mut old) = displaced {
+        let _ = old.child.kill();
     }
 
     // Spawn reader thread
@@ -170,10 +233,14 @@ pub fn pty_create(
             }
         }
 
-        // Clean up session if still present
+        // Clean up session if still present. A replaced session stays silent so its
+        // exit is not attributed to the tab's new process.
         {
             let mut sessions = sessions_map.lock().unwrap();
-            sessions.remove(&session_id);
+            if sessions.is_superseded(&session_id, generation) {
+                return;
+            }
+            sessions.remove_if_generation(&session_id, generation);
         }
 
         let exit_payload = PtyExitPayload {
@@ -206,20 +273,14 @@ pub fn pty_write(
     id: String,
     data: String,
 ) -> Result<(), String> {
-    let mut sessions = state.sessions.lock().unwrap();
-    if let Some(session) = sessions.get_mut(&id) {
-        session
-            .writer
-            .write_all(data.as_bytes())
-            .map_err(|e| format!("Failed to write to PTY: {}", e))?;
-        session
-            .writer
-            .flush()
-            .map_err(|e| format!("Failed to flush PTY: {}", e))?;
-        Ok(())
-    } else {
-        Err(format!("PTY session '{}' not found", id))
-    }
+    let sessions = state.sessions.lock().unwrap();
+    let session = sessions
+        .get(&id)
+        .ok_or_else(|| format!("PTY session '{}' not found", id))?;
+    session
+        .writer
+        .send(data.into_bytes())
+        .map_err(|_| format!("Failed to write to PTY '{}': writer stopped", id))
 }
 
 #[tauri::command]
@@ -265,7 +326,7 @@ pub fn pty_kill(
 #[tauri::command]
 pub fn pty_list(state: State<'_, PtyManager>) -> Result<Vec<String>, String> {
     let sessions = state.sessions.lock().unwrap();
-    Ok(sessions.keys().cloned().collect())
+    Ok(sessions.ids())
 }
 
 #[cfg(test)]
@@ -291,6 +352,76 @@ mod tests {
         let mut pending = vec![b'a', 0xFF, b'b'];
         assert_eq!(take_utf8_prefix(&mut pending), "a\u{FFFD}b");
         assert!(pending.is_empty());
+    }
+
+    #[test]
+    fn stale_generation_does_not_remove_new_session() {
+        let mut registry = SessionRegistry::default();
+        let (first, _) = registry.insert("a".into(), "one");
+        registry.remove("a");
+        registry.insert("a".into(), "two");
+        assert_eq!(registry.remove_if_generation("a", first), None);
+        assert_eq!(registry.get("a"), Some(&"two"));
+        assert!(registry.is_superseded("a", first));
+    }
+
+    #[test]
+    fn current_generation_removes() {
+        let mut registry = SessionRegistry::default();
+        let (generation, _) = registry.insert("a".into(), "one");
+        assert!(!registry.is_superseded("a", generation));
+        assert_eq!(registry.remove_if_generation("a", generation), Some("one"));
+        assert_eq!(registry.get("a"), None);
+        // A killed session with no replacement still has to report its exit.
+        assert!(!registry.is_superseded("a", generation));
+    }
+
+    #[test]
+    fn insert_returns_displaced_value() {
+        let mut registry = SessionRegistry::default();
+        assert_eq!(registry.insert("a".into(), "one").1, None);
+        assert_eq!(registry.insert("a".into(), "two").1, Some("one"));
+        assert_eq!(registry.ids(), vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn generations_increase() {
+        let mut registry = SessionRegistry::default();
+        let (first, _) = registry.insert("a".into(), "one");
+        let (second, _) = registry.insert("b".into(), "two");
+        assert!(second > first);
+    }
+
+    /// Blocks every write until the gate is opened, then records it.
+    struct GatedWriter {
+        gate: mpsc::Receiver<()>,
+        out: mpsc::Sender<Vec<u8>>,
+    }
+
+    impl Write for GatedWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let _ = self.gate.recv();
+            let _ = self.out.send(buf.to_vec());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn writer_queue_accepts_input_while_stalled_and_keeps_order() {
+        let (gate_tx, gate) = mpsc::channel();
+        let (out, written) = mpsc::channel();
+        let queue = spawn_writer(Box::new(GatedWriter { gate, out }));
+        for chunk in [b"1", b"2", b"3"] {
+            queue.send(chunk.to_vec()).expect("queueing must not fail");
+        }
+        assert!(written.try_recv().is_err());
+        drop(gate_tx);
+        drop(queue);
+        let chunks: Vec<Vec<u8>> = written.iter().collect();
+        assert_eq!(chunks.concat(), b"123");
     }
 
     #[test]
