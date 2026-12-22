@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import DOMPurify from "dompurify";
 import { JSDOM } from "jsdom";
-import { isMarkdownPath, MARKDOWN_FORBID_ATTR, MARKDOWN_FORBID_TAGS, renderMarkdown } from "../src/lib/markdown-logic.ts";
+import { isMarkdownPath, renderMarkdown } from "../src/lib/markdown-logic.ts";
 
 test("isMarkdownPath detects markdown extensions", () => {
   assert.equal(isMarkdownPath("README.md"), true);
@@ -21,13 +21,20 @@ test("isMarkdownPath rejects other files", () => {
 const purifier = DOMPurify(new JSDOM("").window);
 const render = (src: string) => renderMarkdown(src, purifier);
 
+// Spelled out here, not imported, so dropping an entry from the sanitiser fails a test.
+const forbiddenTags = [
+  "style", "form", "input", "button", "textarea", "select", "option",
+  "area", "map", "iframe", "video", "audio", "source", "image",
+];
+const forbiddenAttrs = ["style", "srcset", "action", "formaction", "background", "poster"];
+
 test("renderMarkdown removes style elements and attributes", () => {
   assert.doesNotMatch(render("x <style>body{display:none}</style>"), /<style|display:none/);
   assert.doesNotMatch(render('<p style="background:url(https://e.x/a)">x</p>'), /e\.x|style=/);
 });
 
 test("renderMarkdown removes every forbidden tag", () => {
-  for (const tag of MARKDOWN_FORBID_TAGS) {
+  for (const tag of forbiddenTags) {
     const html = tag === "option" ? "<option>o</option>" : `<${tag}>t</${tag}>`;
     const source = tag === "image" ? `<svg>${html}</svg>` : html;
     assert.doesNotMatch(render(source), new RegExp(`<${tag}[\\s/>]`, "i"), tag);
@@ -35,7 +42,7 @@ test("renderMarkdown removes every forbidden tag", () => {
 });
 
 test("renderMarkdown removes every forbidden attribute", () => {
-  for (const attr of MARKDOWN_FORBID_ATTR) {
+  for (const attr of forbiddenAttrs) {
     assert.doesNotMatch(render(`<div ${attr}="x">t</div>`), new RegExp(`${attr}=`), attr);
   }
 });
@@ -58,6 +65,7 @@ test("renderMarkdown drops remote and relative image sources", () => {
 
 test("renderMarkdown keeps data image sources", () => {
   assert.match(render("![a](data:image/png;base64,AAAA)"), /src="data:image\/png;base64,AAAA"/);
+  assert.match(render('<img src="data:IMAGE/PNG;base64,AAAA">'), /src=/);
 });
 
 test("renderMarkdown keeps links with safe rel", () => {
