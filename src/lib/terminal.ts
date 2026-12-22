@@ -17,6 +17,8 @@ import {
 import { themeStore } from "./theme.svelte";
 import { getThemeTerminalColors, type ThemeColors, type ThemeId } from "./theme-logic";
 import { getWindowsTerminalShortcut } from "./terminal-keyboard-logic";
+import { shouldOpenTerminalLink } from "./terminal-link-logic";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -128,6 +130,15 @@ export class TerminalSession {
         brightWhite: "#a6adc8",
       },
       allowProposedApi: true,
+      // OSC 8 hyperlinks come from untrusted program output.
+      linkHandler: {
+        activate: (event, uri) => {
+          if (shouldOpenTerminalLink(uri, event, /Mac/i.test(navigator.userAgent))) {
+            openUrl(uri).catch((err) => console.error("Failed to open terminal link:", err));
+          }
+        },
+        allowNonHttpProtocols: false,
+      },
     });
 
     this.terminal.onTitleChange((title) => {

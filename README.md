@@ -196,6 +196,10 @@ This project is developed asynchronously and collaboratively across human develo
 
 Entries are grouped by date (newest first). Git tags are versioned automatically from Conventional Commits on merges to `main`; a separate release workflow builds and publishes installers when a version tag is pushed.
 
+### 2026-12-22
+
+- **Safer terminal and Markdown links.** Terminal hyperlinks open in the system browser with Cmd+click (macOS) or Ctrl+click (Windows/Linux), and only for `http`/`https`. Markdown preview no longer loads remote images or renders forms, image maps or inline styles.
+
 ### 2026-12-12
 
 - **Cross-platform CI and releases.** Pull requests run frontend and Rust checks and build native Linux, macOS (Apple silicon), and Windows bundles as 7-day artifacts; pushes to `main` run the checks only. Each version tag builds the same three installers into a draft pre-release that is published only when every platform succeeds. Installers are unsigned.
