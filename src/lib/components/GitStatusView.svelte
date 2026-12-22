@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { GitStatusEntry, GitStatusResult } from "$lib/git";
-  import { getFileTreeDirectoryStatuses, getFileTreeStatus } from "$lib/file-tree-logic";
+  import type { GitStatusEntry, GitStatusResult } from "#lib/git.ts";
+  import { getFileTreeDirectoryStatuses, getFileTreeStatus } from "#lib/file-tree-logic.ts";
 
   let {
     worktreePath,
@@ -153,9 +153,8 @@
             </button>
           {:else}
             <button
-              class="item"
+              class={['item', { active: selected?.path === r.entry.path && selected?.cached }]}
               style:padding-left="{10 + r.depth * 12}px"
-              class:active={selected?.path === r.entry.path && selected?.cached}
               onclick={() => select(r.entry, true)}
             >
               <span class="badge {getFileTreeStatus(r.entry)?.kind ?? ''}">{r.entry.index_status}</span>
@@ -186,9 +185,8 @@
             </button>
           {:else}
             <button
-              class="item {getFileTreeStatus(r.entry)?.kind ?? ''}"
+              class={['item', getFileTreeStatus(r.entry)?.kind, { active: selected?.path === r.entry.path && !selected?.cached }]}
               style:padding-left="{10 + r.depth * 12}px"
-              class:active={selected?.path === r.entry.path && !selected?.cached}
               onclick={() => select(r.entry, false)}
             >
               <span class="badge {getFileTreeStatus(r.entry)?.kind ?? ''}">{badge(r.entry)}</span>

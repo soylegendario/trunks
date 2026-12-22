@@ -4,7 +4,7 @@
     setSnapshotsEnabled,
     snapshotClearAll,
     snapshotsDisableAndClear,
-  } from "$lib/snapshots";
+  } from "#lib/snapshots.ts";
   import {
     CLEAR_NOTICE,
     DISABLE_NOTICE,
@@ -14,9 +14,9 @@
     applyEnable,
     stepForToggle,
     type SettingsStep,
-  } from "$lib/snapshot-settings-logic";
-  import { themeStore } from "$lib/theme.svelte";
-  import { THEME_LIST, type ThemeId } from "$lib/theme-logic";
+  } from "#lib/snapshot-settings-logic.ts";
+  import { themeStore } from "#lib/theme.svelte.ts";
+  import { THEME_LIST, type ThemeId } from "#lib/theme-logic.ts";
 
   let { isOpen = $bindable(false) }: { isOpen: boolean } = $props();
 
@@ -148,7 +148,7 @@
             >
               <span class="theme-dot" style="background-color: {themeStore.currentTheme.dotColor}"></span>
               <span class="theme-name">{themeStore.currentTheme.name}</span>
-              <span class="theme-arrow" class:open={themeMenuOpen}>▾</span>
+              <span class={['theme-arrow', { open: themeMenuOpen }]}>▾</span>
             </button>
 
             {#if themeMenuOpen}
@@ -160,8 +160,7 @@
                 {#each THEME_LIST as theme (theme.id)}
                   <button
                     type="button"
-                    class="theme-menu-item"
-                    class:selected={theme.id === themeStore.currentThemeId}
+                    class={['theme-menu-item', { selected: theme.id === themeStore.currentThemeId }]}
                     role="option"
                     aria-selected={theme.id === themeStore.currentThemeId}
                     onclick={() => selectTheme(theme.id)}
@@ -189,8 +188,7 @@
             </span>
           </div>
           <button
-            class="switch"
-            class:on={enabled}
+            class={['switch', { on: enabled }]}
             role="switch"
             aria-checked={enabled}
             aria-label="Save terminal history"
@@ -209,9 +207,7 @@
                 Cancel
               </button>
               <button
-                class="btn"
-                class:danger={step !== "confirm-enable"}
-                class:primary={step === "confirm-enable"}
+                class={['btn', { danger: step !== "confirm-enable", primary: step === "confirm-enable" }]}
                 onclick={confirm}
                 disabled={busy}
               >

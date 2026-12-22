@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import { ratioFromPointer, type DividerRect } from "$lib/layout-logic";
+  import { ratioFromPointer, type DividerRect } from "#lib/layout-logic.ts";
 
   let {
     dividers,
@@ -49,8 +49,7 @@
   {#each dividers as d (d.splitId)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
-      class="divider {d.dir}"
-      class:active={dragging === d.splitId}
+      class={['divider', d.dir, { active: dragging === d.splitId }]}
       style:left="{d.rect.x}px"
       style:top="{d.rect.y}px"
       style:width="{d.rect.w}px"

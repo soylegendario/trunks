@@ -1,13 +1,13 @@
 <script lang="ts">
-  import { gitFetchAllRemotes, gitListBranches, type GitBranchInfo, type GitWorktreeInfo } from "$lib/git";
-  import { projectStore, type ProjectState } from "$lib/projects.svelte";
-  import { pickDirectory } from "$lib/dialog";
-  import { checkPathExists } from "$lib/storage";
+  import { gitFetchAllRemotes, gitListBranches, type GitBranchInfo, type GitWorktreeInfo } from "#lib/git.ts";
+  import { projectStore, type ProjectState } from "#lib/projects.svelte.ts";
+  import { pickDirectory } from "#lib/dialog.ts";
+  import { checkPathExists } from "#lib/storage.ts";
   import {
     suggestedWorktreePath,
     worktreePathInContainer,
     worktreesBrowseStart,
-  } from "$lib/project-logic";
+  } from "#lib/project-logic.ts";
 
   let {
     isOpen = $bindable(false),
@@ -202,16 +202,14 @@
 
         <div class="mode-selector">
           <button
-            class="mode-btn"
-            class:active={branchMode === "new"}
+            class={['mode-btn', { active: branchMode === "new" }]}
             onclick={() => (branchMode = "new")}
             type="button"
           >
             Create New Branch
           </button>
           <button
-            class="mode-btn"
-            class:active={branchMode === "existing"}
+            class={['mode-btn', { active: branchMode === "existing" }]}
             onclick={() => (branchMode = "existing")}
             type="button"
           >
@@ -256,7 +254,7 @@
                 disabled={isSubmitting}
               >
                 {#each branches as b}
-                  {@const isCheckedOut = checkedOutBranches.has(b.name)}
+                  {const isCheckedOut = $derived(checkedOutBranches.has(b.name))}
                   <option value={b.name} disabled={isCheckedOut}>
                     {b.is_remote ? "🌐 " : "⎇ "} {b.name} {isCheckedOut ? "(already checked out)" : ""}
                   </option>

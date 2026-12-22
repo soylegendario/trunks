@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { projectStore } from "$lib/projects.svelte";
-  import { pickDirectory } from "$lib/dialog";
+  import { projectStore } from "#lib/projects.svelte.ts";
+  import { pickDirectory } from "#lib/dialog.ts";
 
   let { isOpen = $bindable(false), onProjectAdded }: {
     isOpen: boolean;

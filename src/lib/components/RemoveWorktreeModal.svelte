@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { GitWorktreeInfo } from "$lib/git";
-  import { projectStore, type ProjectState } from "$lib/projects.svelte";
+  import type { GitWorktreeInfo } from "#lib/git.ts";
+  import { projectStore, type ProjectState } from "#lib/projects.svelte.ts";
 
   let {
     isOpen = $bindable(false),

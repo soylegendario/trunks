@@ -1,13 +1,13 @@
 <script lang="ts">
   import PierreCodeSurface from "./PierreCodeSurface.svelte";
-  import type { FileScrollOffset } from "$lib/file-view-logic";
+  import type { FileScrollOffset } from "#lib/file-view-logic.ts";
   import {
     computePopoverPosition,
     findReviewComment,
     type PopoverRect,
     type ReviewCommentSide,
     type ReviewSession,
-  } from "$lib/review-comments-logic";
+  } from "#lib/review-comments-logic.ts";
 
   let {
     diff,

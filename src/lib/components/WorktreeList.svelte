@@ -2,14 +2,14 @@
   import {
     projectStore,
     type ProjectState,
-  } from "$lib/projects.svelte";
-  import type { GitWorktreeInfo } from "$lib/git";
-  import type { TerminalTab } from "$lib/terminal";
+  } from "#lib/projects.svelte.ts";
+  import type { GitWorktreeInfo } from "#lib/git.ts";
+  import type { TerminalTab } from "#lib/terminal.ts";
   import {
     aggregateTerminalState,
     pruneCollapsedWorktrees,
     terminalDotState,
-  } from "$lib/project-logic";
+  } from "#lib/project-logic.ts";
   import AddProjectModal from "./AddProjectModal.svelte";
   import CreateWorktreeModal from "./CreateWorktreeModal.svelte";
   import RemoveWorktreeModal from "./RemoveWorktreeModal.svelte";
@@ -159,8 +159,7 @@
     </div>
     <div class="header-actions">
       <button
-        class="icon-btn"
-        class:spinning={projectStore.isRefreshing}
+        class={['icon-btn', { spinning: projectStore.isRefreshing }]}
         onclick={() => projectStore.refreshAll()}
         title="Refresh all projects & worktrees"
       >
@@ -200,12 +199,9 @@
       </div>
     {:else}
       {#each projectStore.projects as project (project.id)}
-        {@const isCollapsed = Boolean(collapsed[project.id])}
+        {const isCollapsed = $derived(Boolean(collapsed[project.id]))}
         <div
-          class="project-card"
-          class:stale={project.is_stale}
-          class:collapsed={isCollapsed}
-          class:active={projectStore.selectedProjectId === project.id}
+          class={['project-card', { stale: project.is_stale, collapsed: isCollapsed, active: projectStore.selectedProjectId === project.id }]}
         >
           <div class="project-header">
             <button
@@ -236,8 +232,7 @@
                 + wt
               </button>
               <button
-                class="icon-btn-sm"
-                class:spinning={project.isLoading}
+                class={['icon-btn-sm', { spinning: project.isLoading }]}
                 onclick={() => projectStore.refreshProject(project.id)}
                 title="Refresh worktrees from Git"
               >
@@ -261,18 +256,16 @@
               <div class="no-worktrees">No worktrees discovered.</div>
             {:else}
               {#each project.worktrees as wt, idx (wt.path)}
-                {@const isMain = idx === 0}
-                {@const isSelected = projectStore.selectedWorktreePath === wt.path}
-                {@const wtName = wt.branch || wt.path.split(/[\\/]/).pop() || "worktree"}
-                {@const terminals = terminalsFor(wt.path)}
-                {@const wtCollapsed = Boolean(collapsedWorktrees[wt.path])}
-                {@const summary = aggregateTerminalState(terminals)}
+                {const isMain = $derived(idx === 0)}
+                {const isSelected = $derived(projectStore.selectedWorktreePath === wt.path)}
+                {const wtName = $derived(wt.branch || wt.path.split(/[\\/]/).pop() || "worktree")}
+                {const terminals = $derived(terminalsFor(wt.path))}
+                {const wtCollapsed = $derived(Boolean(collapsedWorktrees[wt.path]))}
+                {const summary = $derived(aggregateTerminalState(terminals))}
                 <!-- svelte-ignore a11y_click_events_have_key_events -->
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
                 <div
-                  class="worktree-item"
-                  class:selected={isSelected}
-                  class:stale={Boolean(wt.prunable)}
+                  class={['worktree-item', { selected: isSelected, stale: Boolean(wt.prunable) }]}
                   title={`${wt.path}\n${wt.branch ?? "detached"}${wt.head ? ` @ ${wt.head}` : ""}`}
                   onclick={() => selectWorktree(project, wt)}
                 >
@@ -296,8 +289,7 @@
                       <span class="branch-icon">⎇</span>
                       {#if wtCollapsed && summary.state}
                         <span
-                          class="term-dot"
-                          class:restored={summary.state === "restored"}
+                          class={['term-dot', { restored: summary.state === "restored" }]}
                           title={summary.state === "running"
                             ? `${summary.count} terminal(s), at least one running`
                             : `${summary.count} terminal(s), restored and not running`}
@@ -368,19 +360,16 @@
                 {#if !wtCollapsed && terminals.length > 0}
                   <div class="terminal-list">
                     {#each terminals as tab (tab.id)}
-                      {@const dot = terminalDotState(tab)}
+                      {const dot = $derived(terminalDotState(tab))}
                       <button
                         type="button"
-                        class="terminal-row"
-                        class:active={tab.id === activeTerminalId}
+                        class={['terminal-row', { active: tab.id === activeTerminalId }]}
                         title={`${tab.title}\n${dot}`}
                         aria-label={`${tab.title} (${dot})`}
                         onclick={() => onSelectTerminal?.(project.id, wt.path, tab.id)}
                       >
                         <span
-                          class="term-dot"
-                          class:restored={dot === "restored"}
-                          class:stopped={dot === "stopped"}
+                          class={['term-dot', { restored: dot === "restored", stopped: dot === "stopped" }]}
                         ></span>
                         <span class="terminal-title">{tab.title}</span>
                       </button>
