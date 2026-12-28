@@ -23,7 +23,7 @@ const render = (src: string) => renderMarkdown(src, purifier);
 
 // Spelled out here, not imported, so dropping an entry from the sanitiser fails a test.
 const forbiddenTags = [
-  "style", "form", "input", "button", "textarea", "select", "option",
+  "style", "form", "button", "textarea", "select", "option",
   "area", "map", "iframe", "video", "audio", "source", "image",
 ];
 const forbiddenAttrs = ["style", "srcset", "action", "formaction", "background", "poster"];
@@ -61,6 +61,27 @@ test("renderMarkdown drops remote and relative image sources", () => {
   assert.doesNotMatch(render('<img src="https://e.x/data:image/png">'), /src=/);
   assert.doesNotMatch(render('<img src="data:text/html,x">'), /src=/);
   assert.doesNotMatch(render('<svg><image href="https://e.x/a"/></svg>'), /e\.x/);
+});
+
+test("renderMarkdown keeps task list checkboxes and their state", () => {
+  const out = render("- [x] done\n- [ ] pending\n");
+  const boxes = [...new JSDOM(out).window.document.querySelectorAll("input")];
+  assert.deepEqual(boxes.map((b) => [b.type, b.checked, b.disabled]), [
+    ["checkbox", true, true],
+    ["checkbox", false, true],
+  ]);
+});
+
+test("renderMarkdown removes inputs that are not checkboxes", () => {
+  for (const src of ["<input>", '<input type="text">', '<input type="image" src="https://e.x/a">', '<input type="submit">']) {
+    assert.doesNotMatch(render(src), /<input/, src);
+  }
+});
+
+test("renderMarkdown makes raw checkboxes inert", () => {
+  const out = render('<input type="CHECKBOX" name="n" value="v" id="i" form="f">');
+  const box = new JSDOM(out).window.document.querySelector("input")!;
+  assert.deepEqual(box.getAttributeNames().sort(), ["disabled", "type"]);
 });
 
 test("renderMarkdown keeps data image sources", () => {

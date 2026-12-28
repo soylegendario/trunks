@@ -8,7 +8,7 @@ export function isMarkdownPath(path: string): boolean {
 }
 
 export const MARKDOWN_FORBID_TAGS: readonly string[] = [
-  "style", "form", "input", "button", "textarea", "select", "option",
+  "style", "form", "button", "textarea", "select", "option",
   "area", "map", "iframe", "video", "audio", "source", "image",
 ];
 export const MARKDOWN_FORBID_ATTR: readonly string[] = [
@@ -23,6 +23,17 @@ function ensureHook(purifier: Purifier) {
     if (node.tagName === "A" && node.hasAttribute("href")) {
       node.setAttribute("target", "_blank");
       node.setAttribute("rel", "noopener noreferrer");
+    }
+    // The only input allowed is the inert checkbox of a GFM task list.
+    if (node.tagName === "INPUT") {
+      if (node.getAttribute("type")?.toLowerCase() !== "checkbox") {
+        node.remove();
+        return;
+      }
+      for (const name of node.getAttributeNames()) {
+        if (name !== "type" && name !== "checked") node.removeAttribute(name);
+      }
+      node.setAttribute("disabled", "");
     }
     // Only inline images: any other source would be a request made by previewing a file.
     const src = node.tagName === "IMG" ? node.getAttribute("src") : null;
