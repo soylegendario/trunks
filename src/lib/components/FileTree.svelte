@@ -1,7 +1,7 @@
 <script lang="ts">
   import FileTree from "./FileTree.svelte";
-  import { gitListFiles, type GitFileInfo, type GitStatusEntry } from "$lib/git";
-  import { getFileTreeDirectoryStatuses, getFileTreeStatus } from "$lib/file-tree-logic";
+  import { gitListFiles, type GitFileInfo, type GitStatusEntry } from "#lib/git.ts";
+  import { getFileTreeDirectoryStatuses, getFileTreeStatus } from "#lib/file-tree-logic.ts";
 
   let {
     worktreePath,
@@ -55,7 +55,7 @@
     {#each sorted(entries) as entry (entry.path)}
       <li>
         {#if entry.is_dir}
-          {@const directoryStatus = directoryStatuses.get(entry.path)}
+          {const directoryStatus = $derived(directoryStatuses.get(entry.path))}
           <button
             class="row {directoryStatus?.kind ?? ''}"
             style:padding-left={`${6 + depth * 12}px`}
@@ -83,7 +83,7 @@
             />
           {/if}
         {:else}
-          {@const fileStatus = getFileTreeStatus(statusByPath.get(entry.path))}
+          {const fileStatus = $derived(getFileTreeStatus(statusByPath.get(entry.path)))}
           <button
             class="row file {fileStatus?.kind ?? ''}"
             style:padding-left={`${6 + depth * 12 + 12}px`}

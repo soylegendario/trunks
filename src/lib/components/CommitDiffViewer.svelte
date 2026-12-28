@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { gitGetCommitDiff } from "$lib/git";
+  import { gitGetCommitDiff } from "#lib/git.ts";
   import DiffViewer from "./DiffViewer.svelte";
 
   let {

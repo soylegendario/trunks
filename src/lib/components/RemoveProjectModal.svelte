@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { projectStore, type ProjectState } from "$lib/projects.svelte";
+  import { projectStore, type ProjectState } from "#lib/projects.svelte.ts";
 
   let {
     isOpen = $bindable(false),

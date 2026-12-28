@@ -1,4 +1,4 @@
-import type { GitStatusEntry } from "$lib/git";
+import type { GitStatusEntry } from "#lib/git.ts";
 
 export interface FileTreeStatus {
   label: string;

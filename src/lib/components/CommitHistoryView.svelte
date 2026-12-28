@@ -7,7 +7,7 @@
     gitListBranches,
     type GitBranchInfo,
     type GitCommitInfo,
-  } from "$lib/git";
+  } from "#lib/git.ts";
   import {
     applyPage,
     emptyHistory,
@@ -15,7 +15,7 @@
     isHistoryStale,
     retarget,
     type HistoryState,
-  } from "$lib/commit-history-logic";
+  } from "#lib/commit-history-logic.ts";
 
   let {
     worktreePath,

@@ -2,9 +2,9 @@
   import { onMount } from "svelte";
   import type { DiffLineAnnotation } from "@pierre/diffs";
   import type { WorkerPoolManager } from "@pierre/diffs/worker";
-  import { PIERRE_THEME, PIERRE_THEME_BACKGROUND } from "$lib/pierre-theme";
-  import type { FileScrollOffset } from "$lib/file-view-logic";
-  import { findReviewComment, type ReviewComment, type ReviewCommentSide } from "$lib/review-comments-logic";
+  import { PIERRE_THEME, PIERRE_THEME_BACKGROUND } from "#lib/pierre-theme.ts";
+  import type { FileScrollOffset } from "#lib/file-view-logic.ts";
+  import { findReviewComment, type ReviewComment, type ReviewCommentSide } from "#lib/review-comments-logic.ts";
 
   type ReviewAnnotationMetadata = { comments: ReviewComment[] };
   type RenderedSurfaceInstance = {
@@ -39,7 +39,7 @@
   let fallbackText = $state<string | null>(null);
   let FileDiffClass: typeof import("@pierre/diffs").FileDiff | undefined;
   let FileClass: typeof import("@pierre/diffs").File | undefined;
-  let parsePatch: typeof import("$lib/pierre-diff-logic").parseUnifiedPatch | undefined;
+  let parsePatch: typeof import("#lib/pierre-diff-logic.ts").parseUnifiedPatch | undefined;
   let fileInstance: import("@pierre/diffs").File | undefined;
   let renderedFile: { name: string; contents: string } | undefined;
   let surfaceActive = false;
@@ -301,8 +301,8 @@
 
     void Promise.all([
       import("@pierre/diffs"),
-      import("$lib/pierre-diff-logic"),
-      import("$lib/pierre-diff-worker"),
+      import("#lib/pierre-diff-logic.ts"),
+      import("#lib/pierre-diff-worker.ts"),
     ])
       .then(([diffs, parser, worker]) => {
         if (!surfaceActive) return;

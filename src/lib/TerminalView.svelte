@@ -56,8 +56,7 @@
 </script>
 
 <div
-  class="terminal-wrapper"
-  class:active={shown}
+  class={['terminal-wrapper', { active: shown }]}
   style:display={shown ? "block" : "none"}
   style:left={rect ? `${rect.x}px` : null}
   style:top={rect ? `${rect.y}px` : null}

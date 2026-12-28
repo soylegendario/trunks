@@ -1,6 +1,6 @@
 <script lang="ts" module>
-  import type { TerminalTab } from "$lib/terminal";
-  import type { FileTab } from "$lib/center-tab-logic";
+  import type { TerminalTab } from "#lib/terminal.ts";
+  import type { FileTab } from "#lib/center-tab-logic.ts";
 
   export type PaneBarItem =
     | { kind: "terminal"; tab: TerminalTab }
@@ -59,25 +59,19 @@
 </script>
 
 <div class="pane-bar">
-  <div class="tabs-bar" class:focused>
+  <div class={['tabs-bar', { focused }]}>
     {#each items as item, i (paneBarItemId(item))}
       {#if item.kind === "terminal"}
-        {@const tab = item.tab}
+        {const tab = $derived(item.tab)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
-          class="tab"
-          class:active={i === activeIndex}
-          class:is-restored={tab.isRestored}
-          class:is-stale={tab.isStale}
+          class={['tab', { active: i === activeIndex, 'is-restored': tab.isRestored, 'is-stale': tab.isStale }]}
           onclick={() => onSelect(i)}
           onpointerdown={(e) => tabPointerDown(item, e)}
         >
           <span
-            class="tab-status-dot"
-            class:running={tab.status === "running"}
-            class:stopped={tab.status === "stopped"}
-            class:restored={tab.isRestored}
+            class={['tab-status-dot', { running: tab.status === "running", stopped: tab.status === "stopped", restored: tab.isRestored }]}
           ></span>
           <span class="tab-title" title={`${tab.projectName || ""} › ${tab.title} (${tab.cwd})`}>
             {tab.title}
@@ -99,9 +93,7 @@
             </button>
           {:else}
             <span
-              class="tab-badge"
-              class:running={tab.status === "running"}
-              class:stopped={tab.status === "stopped"}
+              class={['tab-badge', { running: tab.status === "running", stopped: tab.status === "stopped" }]}
             >
               {tab.status}
             </span>
@@ -135,12 +127,11 @@
           </button>
         </div>
       {:else if item.kind === "file"}
-        {@const f = item.file}
+        {const f = $derived(item.file)}
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
-          class="tab"
-          class:active={i === activeIndex}
+          class={['tab', { active: i === activeIndex }]}
           onclick={() => onSelect(i)}
           onpointerdown={(e) => tabPointerDown(item, e)}
         >

@@ -1,12 +1,12 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
-  import { gitGetDiff, gitReadFile, gitWriteFile, type GitReadFileResult } from "$lib/git";
+  import { gitGetDiff, gitReadFile, gitWriteFile, type GitReadFileResult } from "#lib/git.ts";
   import DiffViewer from "./DiffViewer.svelte";
   import PierreCodeSurface from "./PierreCodeSurface.svelte";
-  import type { FileScrollArea, FileScrollOffset, FileScrollPositions } from "$lib/file-view-logic";
+  import type { FileScrollArea, FileScrollOffset, FileScrollPositions } from "#lib/file-view-logic.ts";
   import ReviewCommentsSummary from "./ReviewCommentsSummary.svelte";
-  import { isMarkdownPath, renderMarkdown } from "$lib/markdown-logic";
-  import type { ReviewCommentSide, ReviewSession } from "$lib/review-comments-logic";
+  import { isMarkdownPath, renderMarkdown } from "#lib/markdown-logic.ts";
+  import type { ReviewCommentSide, ReviewSession } from "#lib/review-comments-logic.ts";
   import {
     createFileDraft,
     editFileDraft,
@@ -17,7 +17,7 @@
     observeExternalFile,
     rebaseFileDraftOntoExternal,
     type FileDraft,
-  } from "$lib/file-draft-logic";
+  } from "#lib/file-draft-logic.ts";
 
   let {
     worktreePath,
@@ -250,13 +250,13 @@
     <span class="p">{path}</span>
     {#if isMd}
       <div class="seg" role="group" aria-label="Vista">
-        <button class:on={view === "code"} onclick={() => setMarkdownView("code")} title="Código" aria-label="Código" aria-pressed={view === "code"}>
+        <button class={{ on: view === "code" }} onclick={() => setMarkdownView("code")} title="Código" aria-label="Código" aria-pressed={view === "code"}>
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 3.5h12M2 6.5h12M2 9.5h12M2 12.5h12" /></svg>
         </button>
-        <button class:on={view === "split"} onclick={() => setMarkdownView("split")} title="Vista dividida" aria-label="Vista dividida" aria-pressed={view === "split"}>
+        <button class={{ on: view === "split" }} onclick={() => setMarkdownView("split")} title="Vista dividida" aria-label="Vista dividida" aria-pressed={view === "split"}>
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M8 2.5v11" /></svg>
         </button>
-        <button class:on={view === "preview"} onclick={() => setMarkdownView("preview")} title="Vista previa" aria-label="Vista previa" aria-pressed={view === "preview"}>
+        <button class={{ on: view === "preview" }} onclick={() => setMarkdownView("preview")} title="Vista previa" aria-label="Vista previa" aria-pressed={view === "preview"}>
           <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"><rect x="2" y="2.5" width="12" height="11" rx="1.5" /><path d="M3 12l3.5-4 2.5 2.5 2-2L13 12" /></svg>
         </button>
       </div>
@@ -271,7 +271,7 @@
         {saving ? "Guardando…" : "Guardar"}
       </button>
     {/if}
-    <span class="tag" class:first={!isMd}>
+    <span class={['tag', { first: !isMd }]}>
       {#if mode === "diff"}
         {cached ? "staged diff" : "diff"}
       {:else if draftConflicted}

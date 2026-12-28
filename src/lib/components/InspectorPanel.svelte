@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { gitGetStatus, type GitStatusResult } from "$lib/git";
+  import { gitGetStatus, type GitStatusResult } from "#lib/git.ts";
   import FileTree from "./FileTree.svelte";
   import GitStatusView from "./GitStatusView.svelte";
   import CommitHistoryView from "./CommitHistoryView.svelte";
@@ -71,11 +71,11 @@
 
 <div class="inspector">
   <div class="tabs">
-    <button class:active={tab === "git"} onclick={() => setTab("git")}>
+    <button class={{ active: tab === "git" }} onclick={() => setTab("git")}>
       Git{changeCount ? ` (${changeCount})` : ""}
     </button>
-    <button class:active={tab === "commits"} onclick={() => setTab("commits")}>Commits</button>
-    <button class:active={tab === "files"} onclick={() => setTab("files")}>Files</button>
+    <button class={{ active: tab === "commits" }} onclick={() => setTab("commits")}>Commits</button>
+    <button class={{ active: tab === "files" }} onclick={() => setTab("files")}>Files</button>
   </div>
   <div class="body">
     {#if !worktreePath}

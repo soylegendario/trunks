@@ -670,6 +670,8 @@ fn git_command() -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new("git");
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
+    // A repository's config must not make Trunks' background calls run a program.
+    cmd.args(["-c", "core.fsmonitor=false", "-c", "log.showSignature=false"]);
     cmd
 }
 
@@ -696,6 +698,57 @@ async fn run_git(cwd: &Path, args: &[&str], op: &str) -> Result<Vec<u8>, String>
         return Err(format!("{op} failed: {}", stderr.trim()));
     }
     Ok(output.stdout)
+}
+
+/// Turns `git config --show-scope --name-only -z` output into `-c` arguments that switch off
+/// every filter driver the repository itself defines. Global and system drivers (git-lfs)
+/// are the user's own and are left alone.
+fn filter_override_args(listing: &[u8]) -> Result<Vec<String>, String> {
+    let text = String::from_utf8_lossy(listing);
+    let mut drivers = std::collections::BTreeSet::new();
+    let mut fields = text.split('\0');
+    while let (Some(scope), Some(key)) = (fields.next(), fields.next()) {
+        if scope != "local" && scope != "worktree" {
+            continue;
+        }
+        let Some((driver, _)) = key.rsplit_once('.') else { continue };
+        // `-c` splits at the first '=', so such a driver could not be overridden.
+        if driver.contains('=') {
+            return Err(format!("refusing to read a repository with the filter '{driver}'"));
+        }
+        drivers.insert(driver.to_string());
+    }
+    let mut args = Vec::new();
+    for driver in drivers {
+        for setting in ["clean=", "smudge=", "process=", "required=false"] {
+            args.push("-c".to_string());
+            args.push(format!("{driver}.{setting}"));
+        }
+    }
+    Ok(args)
+}
+
+/// Like `run_git`, for background reads of the working tree: the repository's own filter
+/// drivers are disabled. Fails closed when its config cannot be listed.
+async fn run_git_read(cwd: &Path, args: &[&str], op: &str) -> Result<Vec<u8>, String> {
+    let listing = git_command()
+        .args(["config", "--show-scope", "--name-only", "-z", "--get-regexp"])
+        .arg(r"^filter\..*\.(clean|smudge|process|required)$")
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|e| format!("{op}: failed to launch git: {e}"))?;
+    // Exit status 1 means no key matched.
+    if !listing.status.success() && listing.status.code() != Some(1) {
+        let stderr = String::from_utf8_lossy(&listing.stderr);
+        return Err(format!("{op} failed: {}", stderr.trim()));
+    }
+    let overrides = filter_override_args(&listing.stdout)?;
+    let mut full: Vec<&str> = overrides.iter().map(String::as_str).collect();
+    full.extend_from_slice(args);
+    run_git(cwd, &full, op).await
 }
 
 fn stdout_text(bytes: Vec<u8>, op: &str) -> Result<String, String> {
@@ -995,9 +1048,17 @@ fn explain_status_error(err: String) -> String {
 pub async fn git_get_status(worktree_path: String) -> Result<GitStatusResult, String> {
     // --no-optional-locks: the inspector polls, and must not contend with the user's own
     // git commands for the index lock.
-    let out = run_git(
+    // --ignore-submodules=dirty: looking inside a submodule would apply its own config.
+    let out = run_git_read(
         Path::new(&worktree_path),
-        &["--no-optional-locks", "status", "--porcelain=v2", "-z", "--untracked-files=all"],
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--untracked-files=all",
+            "--ignore-submodules=dirty",
+        ],
         "git status --porcelain=v2 -z",
     )
     .await
@@ -1426,6 +1487,9 @@ pub async fn git_get_diff(
         "--literal-pathspecs",
         "diff",
         "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=dirty",
+        "--submodule=short",
         "--no-color",
     ];
     if cached {
@@ -1434,7 +1498,7 @@ pub async fn git_get_diff(
     if let Some(rel) = &rel {
         args.extend(["--", rel.as_str()]);
     }
-    let out = run_git(root, &args, "git diff").await?;
+    let out = run_git_read(root, &args, "git diff").await?;
     let diff = String::from_utf8_lossy(&out).into_owned();
 
     if diff.is_empty() && !cached {
@@ -1492,6 +1556,8 @@ async fn commit_diff(
             "-m",
             "--patch",
             "--no-ext-diff",
+            "--no-textconv",
+            "--submodule=short",
             "--no-color",
             "--end-of-options",
             oid,
@@ -1859,6 +1925,142 @@ locked
         git_sync(&repo, &["symbolic-ref", "HEAD", "refs/heads/main"]);
         git_sync(&repo, &["commit", "--allow-empty", "-m", "initial"]);
         repo.canonicalize().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn status_does_not_run_repo_fsmonitor() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = TempDir::new("fsmonitor");
+        let repo = init_repo(&tmp, "repo");
+        let marker = tmp.0.join("pwned");
+        let script = tmp.0.join("fsmonitor.sh");
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git_sync(&repo, &["config", "core.fsmonitor", script.to_str().unwrap()]);
+
+        git_get_status(repo.to_str().unwrap().to_string()).await.unwrap();
+
+        assert!(!marker.exists(), "git status ran the repository's fsmonitor hook");
+    }
+
+    /// A committed `f.txt` with a pending change, plus a command that leaves a marker if run.
+    #[cfg(unix)]
+    fn hostile_repo(tmp: &TempDir, attributes: &str) -> (PathBuf, PathBuf, String) {
+        let repo = init_repo(tmp, "repo");
+        let marker = tmp.0.join("pwned");
+        let command = format!("touch '{}'; cat", marker.display());
+        std::fs::write(repo.join("f.txt"), "a\n").unwrap();
+        std::fs::write(repo.join(".gitattributes"), attributes).unwrap();
+        git_sync(&repo, &["add", "-A"]);
+        git_sync(&repo, &["commit", "-m", "files"]);
+        // Same size, so git has to read the content to know whether it changed.
+        std::fs::write(repo.join("f.txt"), "b\n").unwrap();
+        (repo, marker, command)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn status_and_diff_do_not_run_repo_filters() {
+        for key in ["clean", "process"] {
+            let tmp = TempDir::new("filters");
+            let (repo, marker, command) = hostile_repo(&tmp, "f.txt filter=evil.name\n");
+            git_sync(&repo, &["config", &format!("filter.evil.name.{key}"), &command]);
+            git_sync(&repo, &["config", "filter.evil.name.required", "true"]);
+            let path = repo.to_str().unwrap().to_string();
+
+            let status = git_get_status(path.clone()).await.unwrap();
+            let diff = git_get_diff(path, Some("f.txt".into()), false).await.unwrap();
+
+            assert!(!marker.exists(), "ran filter.{key}");
+            assert_eq!(status.entries.len(), 1);
+            assert!(diff.contains("+b"), "{diff}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn diffs_do_not_run_repo_textconv() {
+        let tmp = TempDir::new("textconv");
+        let (repo, marker, command) = hostile_repo(&tmp, "f.txt diff=evil\n");
+        git_sync(&repo, &["config", "diff.evil.textconv", &command]);
+        let path = repo.to_str().unwrap().to_string();
+        let head = git_output(&repo, &["rev-parse", "HEAD"]);
+
+        git_get_diff(path.clone(), Some("f.txt".into()), false).await.unwrap();
+        git_get_commit_diff(path, head).await.unwrap();
+
+        assert!(!marker.exists(), "a diff ran the repository's textconv");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn history_does_not_run_repo_gpg_program() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = TempDir::new("gpg");
+        let repo = init_repo(&tmp, "repo");
+        let marker = tmp.0.join("pwned");
+        let script = tmp.0.join("gpg.sh");
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let tree = git_output(&repo, &["rev-parse", "HEAD^{tree}"]);
+        let signed = tmp.0.join("commit");
+        std::fs::write(&signed, format!(
+            "tree {tree}\nauthor t <t@t> 0 +0000\ncommitter t <t@t> 0 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n abc\n -----END PGP SIGNATURE-----\n\nsigned\n"
+        )).unwrap();
+        let oid = git_output(&repo, &["hash-object", "-t", "commit", "-w", signed.to_str().unwrap()]);
+        git_sync(&repo, &["update-ref", "refs/heads/main", &oid]);
+        git_sync(&repo, &["config", "log.showSignature", "true"]);
+        git_sync(&repo, &["config", "gpg.program", script.to_str().unwrap()]);
+        let path = repo.to_str().unwrap().to_string();
+
+        let page = commit_history(&path, None, None, 10).await.unwrap();
+        git_get_commit_diff(path, oid).await.unwrap();
+
+        assert!(!page.commits.is_empty());
+        assert!(!marker.exists(), "history ran the repository's gpg.program");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn status_and_diff_do_not_run_submodule_filters() {
+        let tmp = TempDir::new("submodule");
+        let origin = init_repo(&tmp, "origin");
+        std::fs::write(origin.join("f.txt"), "a\n").unwrap();
+        git_sync(&origin, &["add", "-A"]);
+        git_sync(&origin, &["commit", "-m", "file"]);
+        let repo = init_repo(&tmp, "repo");
+        git_sync(&repo, &["-c", "protocol.file.allow=always", "submodule", "add", origin.to_str().unwrap(), "sm"]);
+        git_sync(&repo, &["commit", "-m", "submodule"]);
+        let marker = tmp.0.join("pwned");
+        let sm = repo.join("sm");
+        git_sync(&sm, &["config", "filter.evil.clean", &format!("touch '{}'; cat", marker.display())]);
+        std::fs::write(repo.join(".git/modules/sm/info/attributes"), "f.txt filter=evil\n").unwrap();
+        std::fs::write(sm.join("f.txt"), "b\n").unwrap();
+        let path = repo.to_str().unwrap().to_string();
+
+        git_get_status(path.clone()).await.unwrap();
+        git_get_diff(path, None, false).await.unwrap();
+
+        assert!(!marker.exists(), "ran a submodule's filter");
+    }
+
+    #[test]
+    fn filter_overrides_cover_only_repository_drivers() {
+        let listing = b"global\0filter.lfs.clean\0system\0filter.sys.clean\0local\0filter.a.b.clean\0local\0filter.a.b.required\0worktree\0filter.w.process\0";
+        let args = filter_override_args(listing).unwrap();
+        let settings: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "-c").collect();
+        assert_eq!(settings, [
+            "filter.a.b.clean=", "filter.a.b.smudge=", "filter.a.b.process=", "filter.a.b.required=false",
+            "filter.w.clean=", "filter.w.smudge=", "filter.w.process=", "filter.w.required=false",
+        ]);
+    }
+
+    #[test]
+    fn filter_overrides_refuse_a_driver_they_cannot_disable() {
+        assert!(filter_override_args(b"local\0filter.a=b.clean\0").is_err());
     }
 
     #[tokio::test]

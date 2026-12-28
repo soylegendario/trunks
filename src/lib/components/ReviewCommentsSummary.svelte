@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-  import { serializeReviewComments, type ReviewSession } from "$lib/review-comments-logic";
+  import { serializeReviewComments, type ReviewSession } from "#lib/review-comments-logic.ts";
 
   let { session, onRemoveComment, onClearAllComments }: {
     session: ReviewSession | null;
@@ -36,7 +36,7 @@
   }
 </script>
 
-<aside class="review-panel" class:collapsed aria-label="Review comments">
+<aside class={['review-panel', { collapsed }]} aria-label="Review comments">
   {#if collapsed}
     <button
       class="icon rail-toggle"
@@ -54,8 +54,7 @@
       <span class="count">{comments.length}</span>
       <span class="spacer"></span>
       <button
-        class="icon"
-        class:copied
+        class={['icon', { copied }]}
         type="button"
         aria-label="Copy review comments to clipboard"
         title={copied ? "Copied!" : "Copy to clipboard"}

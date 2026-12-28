@@ -1,24 +1,24 @@
 <script lang="ts">
   import { onMount, onDestroy, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
-  import { TerminalSession, type TerminalTab, type SystemInfo } from "$lib/terminal";
+  import { TerminalSession, type TerminalTab, type SystemInfo } from "#lib/terminal.ts";
   import {
     getWorkspaceState,
     saveLayout,
     saveTabs,
     deleteTab,
     type TerminalTabItem,
-  } from "$lib/storage";
-  import { projectStore } from "$lib/projects.svelte";
-  import { findTabForWorktree, tabIdsForRemovedPaths, tabsForWorktree } from "$lib/project-logic";
+  } from "#lib/storage.ts";
+  import { projectStore } from "#lib/projects.svelte.ts";
+  import { findTabForWorktree, tabIdsForRemovedPaths, tabsForWorktree } from "#lib/project-logic.ts";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import {
     getSnapshotsEnabled,
     isSnapshotsEnabledLocal,
     snapshotDeleteMany,
     snapshotReconcile,
-  } from "$lib/snapshots";
-  import { themeStore } from "$lib/theme.svelte";
+  } from "#lib/snapshots.ts";
+  import { themeStore } from "#lib/theme.svelte.ts";
   import {
     addReviewComment as appendReviewComment,
     clearReviewComments,
@@ -28,7 +28,7 @@
     type ReviewCommentSide,
     type ReviewSessions,
     updateReviewComment as editReviewComment,
-  } from "$lib/review-comments-logic";
+  } from "#lib/review-comments-logic.ts";
   import {
     hasDirtyFileDrafts,
     isFileDraftDirty,
@@ -36,21 +36,21 @@
     setFileDraft,
     type FileDraft,
     type FileDraftsByTab,
-  } from "$lib/file-draft-logic";
+  } from "#lib/file-draft-logic.ts";
   import {
     updateFileScrollPosition as rememberFileScrollPosition,
     type FileScrollArea,
     type FileScrollOffset,
     type FileScrollPositions,
-  } from "$lib/file-view-logic";
-  import TerminalView from "$lib/TerminalView.svelte";
-  import WorktreeList from "$lib/components/WorktreeList.svelte";
-  import InspectorPanel from "$lib/components/InspectorPanel.svelte";
-  import FileViewer from "$lib/components/FileViewer.svelte";
-  import CommitDiffViewer from "$lib/components/CommitDiffViewer.svelte";
-  import SplitDividers from "$lib/components/SplitDividers.svelte";
-  import PaneTabBar, { paneBarItemId, type PaneBarItem } from "$lib/components/PaneTabBar.svelte";
-  import { commitTabId, commitTabTitle, fileTabId, findOpenDiffTab, type FileTab } from "$lib/center-tab-logic";
+  } from "#lib/file-view-logic.ts";
+  import TerminalView from "#lib/TerminalView.svelte";
+  import WorktreeList from "#lib/components/WorktreeList.svelte";
+  import InspectorPanel from "#lib/components/InspectorPanel.svelte";
+  import FileViewer from "#lib/components/FileViewer.svelte";
+  import CommitDiffViewer from "#lib/components/CommitDiffViewer.svelte";
+  import SplitDividers from "#lib/components/SplitDividers.svelte";
+  import PaneTabBar, { paneBarItemId, type PaneBarItem } from "#lib/components/PaneTabBar.svelte";
+  import { commitTabId, commitTabTitle, fileTabId, findOpenDiffTab, type FileTab } from "#lib/center-tab-logic.ts";
   import {
     activateTab,
     activateTabInPane,
@@ -72,7 +72,7 @@
     type Layout,
     type PaneTabRef,
     type Rect,
-  } from "$lib/layout-logic";
+  } from "#lib/layout-logic.ts";
 
   if (typeof window !== "undefined") {
     themeStore.init();
@@ -858,7 +858,7 @@
 
     // Start the highlighting worker shortly after launch so the first file or diff opens highlighted.
     const warmUpHighlighter = () => {
-      void import("$lib/pierre-diff-worker").then((worker) => worker.warmUpPierreDiffWorkerPool());
+      void import("#lib/pierre-diff-worker.ts").then((worker) => worker.warmUpPierreDiffWorkerPool());
     };
     const warmUpTimer = window.setTimeout(warmUpHighlighter, 800);
 
@@ -1011,8 +1011,7 @@
   <header class="app-header">
     <div class="header-left">
       <button
-        class="toggle-btn"
-        class:active={showLeft}
+        class={['toggle-btn', { active: showLeft }]}
         onclick={toggleLeft}
         title="Toggle Projects Sidebar (⌘B)"
         aria-label="Toggle Projects Sidebar"
@@ -1028,8 +1027,7 @@
     <div class="header-center"></div>
     <div class="header-right">
       <button
-        class="toggle-btn"
-        class:active={showRight}
+        class={['toggle-btn', { active: showRight }]}
         onclick={toggleRight}
         title="Toggle Inspector Sidebar (⌘L)"
         aria-label="Toggle Inspector Sidebar"
@@ -1103,8 +1101,8 @@
           {/if}
         {/each}
         {#each tabs as tab (tab.id)}
-          {@const session = sessions.get(tab.id)}
-          {@const placement = placements.get(tab.id)}
+          {const session = $derived(sessions.get(tab.id))}
+          {const placement = $derived(placements.get(tab.id))}
           {#if session}
             <TerminalView
               {session}
@@ -1116,7 +1114,7 @@
           {/if}
         {/each}
         {#each ephemeralList as [id, eph] (id)}
-          {@const placement = placements.get(id)}
+          {const placement = $derived(placements.get(id))}
           <TerminalView
             session={eph.session}
             isActive={placement?.active ?? false}
@@ -1163,7 +1161,7 @@
           onResize={(splitId, ratio) => commitLayout(resizeSplit(layout, splitId, ratio))}
         />
         {#if tabDrag?.target}
-          {@const r = zoneRect(tabDrag.target)}
+          {const r = $derived(zoneRect(tabDrag.target))}
           <div
             class="drop-highlight"
             style:left="{r.x}px"

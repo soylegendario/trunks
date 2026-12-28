@@ -1,5 +1,6 @@
 mod db;
 mod git;
+mod nav_guard;
 mod pty;
 mod snapshots;
 
@@ -25,6 +26,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(nav_guard::init())
         .manage(PtyManager::new())
         .setup(|app| {
             let db_path = get_default_db_path(app.handle());
