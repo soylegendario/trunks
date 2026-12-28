@@ -80,6 +80,7 @@ DOMPurify 3.5.0 with its default config blocks scripts but allows:
 ### 6. Low — Accepted risks to document
 
 - **Git on untrusted repos:** the inspector polls `git status` and related commands. A malicious `.git/config` (`core.fsmonitor`, etc.) in a repo obtained with its `.git` directory (for example from a zip) executes code. This is the same exposure as any Git GUI or shell prompt, but polling commands can cheaply add `-c core.fsmonitor=false`. `git worktree add` runs local hooks by design.
+- **Follow-up (2026-12-28):** review showed that `textconv`, `filter.*.clean`/`process` and `gpg.program` (with `log.showSignature`) also executed from a repository's config. Background reads now disable them (`run_git_read`, `--no-textconv`, `-c log.showSignature=false`); global and system filters (git-lfs) still apply. Trade-offs: status and diffs use `--ignore-submodules=dirty`, so a submodule with only uncommitted changes is not flagged; a repository with `git lfs install --local` may show LFS files as modified. `git worktree add`/`remove` still run local hooks and filters, as explicit user actions.
 - **Snapshots:** terminal scrollback is stored in plaintext and may contain secrets. Mitigated by opt-in with a privacy notice and `0600`/`0700` permissions on Unix. Windows ACL hardening is untested.
 
 **Status:** `core.fsmonitor` disabled for Trunks' Git calls. Repository hooks on `git worktree add`, other Git config, and plaintext snapshots (Windows ACLs untested) remain accepted risks.
